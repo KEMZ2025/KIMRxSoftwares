@@ -2,10 +2,28 @@
 
 namespace App\Support\Accounting;
 
+use App\Models\Client;
 use App\Support\PaymentMethodBuckets;
 
 class ChartOfAccounts
 {
+    public const VIP_GIFTS_ACCOUNT = '53042';
+
+    public static function hasVipExpenseOptions(?Client $client): bool
+    {
+        return $client !== null && strcasecmp(trim((string) $client->name), 'VIP PHARMACY') === 0;
+    }
+
+    public static function accountAvailableForClient(string $code, ?Client $client): bool
+    {
+        return $code !== self::VIP_GIFTS_ACCOUNT || self::hasVipExpenseOptions($client);
+    }
+
+    public static function accountsForClient(?Client $client): array
+    {
+        return array_values(array_filter(self::accounts(), fn (array $account) => self::accountAvailableForClient($account['code'], $client)));
+    }
+
     public static function categoryDefinitions(): array
     {
         return [
@@ -284,11 +302,11 @@ class ChartOfAccounts
         return array_merge($accounts, self::detailedManualExpenseAccounts());
     }
 
-    public static function groupedAccounts(): array
+    public static function groupedAccounts(?Client $client = null): array
     {
         $grouped = [];
 
-        foreach (self::accounts() as $account) {
+        foreach (self::accountsForClient($client) as $account) {
             $grouped[$account['category']][] = $account;
         }
 
@@ -386,11 +404,12 @@ class ChartOfAccounts
             : ['debit' => round(abs($balance), 2), 'credit' => 0.0];
     }
 
-    public static function manualExpenseAccounts(bool $includeRetired = false): array
+    public static function manualExpenseAccounts(bool $includeRetired = false, ?Client $client = null): array
     {
         // Keep retired codes in the ledger, but do not offer them for new postings.
         return collect(self::detailedManualExpenseAccounts())
             ->reject(fn (array $account) => !$includeRetired && in_array($account['code'], ['53005', '53029'], true))
+            ->filter(fn (array $account) => self::accountAvailableForClient($account['code'], $client))
             ->values()->all();
     }
 
@@ -567,6 +586,7 @@ class ChartOfAccounts
             'Packaging Materials',
             'Staff Welfare',
             'Customer Welfare',
+            'Gifts and Donations',
         ];
 
         return collect($names)

@@ -388,9 +388,9 @@ class AccountingController extends Controller
         return view('accounting.expenses.create', [
             'clientName' => optional($request->user()->client)->name ?? 'N/A',
             'branchName' => optional($request->user()->branch)->name ?? 'N/A',
-            'expenseAccounts' => ChartOfAccounts::manualExpenseAccounts(),
+            'expenseAccounts' => ChartOfAccounts::manualExpenseAccounts(client: $request->user()->client),
             'paymentMethods' => $this->paymentMethods(),
-            'sourceOfFundsOptions' => $this->sourceOfFundsOptions(),
+            'sourceOfFundsOptions' => $this->sourceOfFundsOptions($request),
             'navRoute' => 'accounting.expenses.index',
         ]);
     }
@@ -435,9 +435,10 @@ class AccountingController extends Controller
     public function editExpense(Request $request, AccountingExpense $expense)
     {
         $expense = $this->expenseForUser($request, $expense, true);
-        $expenseAccounts = ChartOfAccounts::manualExpenseAccounts();
+        $expenseAccounts = ChartOfAccounts::manualExpenseAccounts(client: $request->user()->client);
 
-        if (! collect($expenseAccounts)->contains('code', $expense->account_code)) {
+        if (! collect($expenseAccounts)->contains('code', $expense->account_code)
+            && ChartOfAccounts::accountAvailableForClient($expense->account_code, $request->user()->client)) {
             array_unshift($expenseAccounts, ChartOfAccounts::account($expense->account_code));
         }
 
@@ -447,7 +448,7 @@ class AccountingController extends Controller
             'branchName' => optional($request->user()->branch)->name ?? 'N/A',
             'expenseAccounts' => $expenseAccounts,
             'paymentMethods' => $this->paymentMethods(),
-            'sourceOfFundsOptions' => $this->sourceOfFundsOptions(),
+            'sourceOfFundsOptions' => $this->sourceOfFundsOptions($request),
             'navRoute' => 'accounting.expenses.index',
         ]);
     }
@@ -917,7 +918,7 @@ class AccountingController extends Controller
             'accountCode' => $accountCode,
             'status' => $status,
             'expenses' => $expenses,
-            'expenseAccounts' => ChartOfAccounts::manualExpenseAccounts(includeRetired: true),
+            'expenseAccounts' => ChartOfAccounts::manualExpenseAccounts(includeRetired: true, client: $request->user()->client),
             'navRoute' => 'accounting.expenses.index',
         ];
     }
@@ -1051,9 +1052,9 @@ class AccountingController extends Controller
         }
 
         $validated = $request->validate($rules);
-        $allowedCodes = collect(ChartOfAccounts::manualExpenseAccounts())->pluck('code');
+        $allowedCodes = collect(ChartOfAccounts::manualExpenseAccounts(client: $request->user()->client))->pluck('code');
 
-        if ($additionalAllowedCode) {
+        if ($additionalAllowedCode && ChartOfAccounts::accountAvailableForClient($additionalAllowedCode, $request->user()->client)) {
             $allowedCodes->push($additionalAllowedCode);
         }
 
@@ -1069,7 +1070,7 @@ class AccountingController extends Controller
             ]);
         }
 
-        if (! array_key_exists($validated['source_of_funds'], $this->sourceOfFundsOptions())) {
+        if (! array_key_exists($validated['source_of_funds'], $this->sourceOfFundsOptions($request))) {
             throw ValidationException::withMessages([
                 'source_of_funds' => 'Choose a valid vote.',
             ]);
@@ -1091,9 +1092,9 @@ class AccountingController extends Controller
         return $expense;
     }
 
-    private function sourceOfFundsOptions(): array
+    private function sourceOfFundsOptions(Request $request): array
     {
-        return [
+        $options = [
             'Operating Capital' => 'Operating Capital',
             'Taxes' => 'Taxes',
             'Marketing' => 'Marketing',
@@ -1101,6 +1102,12 @@ class AccountingController extends Controller
             'Operations' => 'Operations',
             'Human Resource' => 'Human Resource',
         ];
+
+        if (ChartOfAccounts::hasVipExpenseOptions($request->user()->client)) {
+            $options['Other (Non Operating)'] = 'Other (Non Operating)';
+        }
+
+        return $options;
     }
 }
 

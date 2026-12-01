@@ -76,8 +76,8 @@ class AccountingLedgerService
 
         return [
             'categoryCards' => collect(ChartOfAccounts::categoryDefinitions())
-                ->map(function (array $definition, string $key) use ($balances) {
-                    $accounts = collect(ChartOfAccounts::groupedAccounts()[$key] ?? []);
+                ->map(function (array $definition, string $key) use ($balances, $user) {
+                    $accounts = collect(ChartOfAccounts::groupedAccounts($user->client)[$key] ?? []);
                     $categoryBalance = $accounts->sum(function (array $account) use ($balances) {
                         return ChartOfAccounts::statementAmount(
                             $account,
@@ -171,7 +171,7 @@ class AccountingLedgerService
     public function chartData(User $user, Carbon $to): array
     {
         $balances = $this->accountBalances($this->journalEntries($user, null, $to));
-        $groupedAccounts = collect(ChartOfAccounts::groupedAccounts())
+        $groupedAccounts = collect(ChartOfAccounts::groupedAccounts($user->client))
             ->map(function (array $accounts, string $category) use ($balances) {
                 return collect($accounts)
                     ->map(function (array $account) use ($balances) {
@@ -259,7 +259,7 @@ class AccountingLedgerService
             'periodDebit' => $periodDebit,
             'periodCredit' => $periodCredit,
             'account' => $selectedAccount,
-            'accounts' => ChartOfAccounts::accounts(),
+            'accounts' => ChartOfAccounts::accountsForClient($user->client),
         ];
     }
 
@@ -267,7 +267,7 @@ class AccountingLedgerService
     {
         $balances = $this->accountBalances($this->journalEntries($user, null, $asOf));
 
-        $rows = collect(ChartOfAccounts::accounts())
+        $rows = collect(ChartOfAccounts::accountsForClient($user->client))
             ->map(function (array $account) use ($balances) {
                 $balance = round((float) ($balances[$account['code']] ?? 0.0), 2);
                 $columns = ChartOfAccounts::trialBalanceColumns($balance, $account['normal_balance']);
