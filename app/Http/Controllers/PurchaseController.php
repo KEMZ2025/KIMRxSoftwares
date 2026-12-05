@@ -45,12 +45,14 @@ class PurchaseController extends Controller
             ->where('branch_id', $user->branch_id);
 
         if ($purchaseSearch !== '') {
-            $purchasesQuery->where(function ($query) use ($purchaseSearch) {
-                $query->where('invoice_number', 'like', '%' . $purchaseSearch . '%')
-                    ->orWhere('payment_type', 'like', '%' . $purchaseSearch . '%')
-                    ->orWhere('payment_status', 'like', '%' . $purchaseSearch . '%')
-                    ->orWhereHas('supplier', function ($supplierQuery) use ($purchaseSearch) {
-                        $supplierQuery->where('name', 'like', '%' . $purchaseSearch . '%');
+            // An explicit escape character keeps backslashes in invoice references literal.
+            $pattern = '%' . strtr($purchaseSearch, ['!' => '!!', '%' => '!%', '_' => '!_']) . '%';
+            $purchasesQuery->where(function ($query) use ($pattern) {
+                $query->whereRaw("invoice_number LIKE ? ESCAPE '!'", [$pattern])
+                    ->orWhereRaw("payment_type LIKE ? ESCAPE '!'", [$pattern])
+                    ->orWhereRaw("payment_status LIKE ? ESCAPE '!'", [$pattern])
+                    ->orWhereHas('supplier', function ($supplierQuery) use ($pattern) {
+                        $supplierQuery->whereRaw("name LIKE ? ESCAPE '!'", [$pattern]);
                     });
             });
         }
