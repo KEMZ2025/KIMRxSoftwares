@@ -315,13 +315,10 @@ class ChartOfAccounts
 
     public static function account(string $code): array
     {
-        foreach (self::accounts() as $account) {
-            if ($account['code'] === $code) {
-                return $account;
-            }
-        }
+        static $byCode = null;
+        $byCode ??= array_column(self::accounts(), null, 'code');
 
-        return [
+        return $byCode[$code] ?? [
             'code' => $code,
             'name' => $code,
             'category' => 'assets',

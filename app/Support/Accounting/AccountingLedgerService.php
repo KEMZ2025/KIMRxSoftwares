@@ -40,36 +40,62 @@ class AccountingLedgerService
 
     public function journalEntries(User $user, ?Carbon $from = null, ?Carbon $to = null): Collection
     {
-        return collect()
-            ->merge($this->saleEntries($user, $from, $to))
-            ->merge($this->customerPaymentEntries($user, $from, $to))
-            ->merge($this->insurancePaymentEntries($user, $from, $to))
-            ->merge($this->insuranceClaimAdjustmentEntries($user, $from, $to))
-            ->merge($this->purchaseEntries($user, $from, $to))
-            ->merge($this->purchaseCancellationEntries($user, $from, $to))
-            ->merge($this->supplierPaymentEntries($user, $from, $to))
-            ->merge($this->expenseEntries($user, $from, $to))
-            ->merge($this->fixedAssetAcquisitionEntries($user, $from, $to))
-            ->merge($this->fixedAssetDepreciationEntries($user, $from, $to))
-            ->merge($this->stockAdjustmentEntries($user, $from, $to))
-            ->sortBy('sort_stamp')
-            ->values();
+        return collect(iterator_to_array($this->streamEntries($user, $from, $to), false))
+            ->sortBy('sort_stamp')->values();
+    }
+
+    // Summary reports can discard each row without retaining the entire journal.
+    private function streamEntries(User $user, ?Carbon $from, ?Carbon $to): \Generator
+    {
+        $sources = [
+            $this->saleEntries($user, $from, $to),
+            $this->customerPaymentEntries($user, $from, $to),
+            $this->insurancePaymentEntries($user, $from, $to),
+            $this->insuranceClaimAdjustmentEntries($user, $from, $to),
+            $this->purchaseEntries($user, $from, $to),
+            $this->purchaseCancellationEntries($user, $from, $to),
+            $this->supplierPaymentEntries($user, $from, $to),
+            $this->expenseEntries($user, $from, $to),
+            $this->fixedAssetAcquisitionEntries($user, $from, $to),
+            $this->fixedAssetDepreciationEntries($user, $from, $to),
+            $this->stockAdjustmentEntries($user, $from, $to),
+        ];
+        foreach ($sources as $source) {
+            foreach ($source as $entry) {
+                yield $entry;
+            }
+        }
     }
 
     public function buildHomeSummary(User $user, Carbon $from, Carbon $to): array
     {
-        $periodEntries = $this->journalEntries($user, $from, $to);
-        $periodBalances = $this->accountBalances($periodEntries);
-        $entriesToDate = $this->journalEntries($user, null, $to);
-        $balances = $this->accountBalances($entriesToDate);
+        $balances = $periodBalances = [];
+        $recent = [];
+        $supplierPayments = $customerCollections = 0.0;
+        foreach ($this->streamEntries($user, null, $to) as $entry) {
+            $this->addEntry($balances, $entry);
+            if ($entry['entry_date']->lt($from)) {
+                continue;
+            }
+            $this->addEntry($periodBalances, $entry);
+            if ($entry['source_type'] === 'supplier_payment') {
+                $supplierPayments += $entry['credit_total'];
+            } elseif ($entry['source_type'] === 'customer_collection') {
+                $customerCollections += $entry['debit_total'];
+            }
+            $recent[] = $entry;
+            if (count($recent) > 8) {
+                $recent = collect($recent)->sortByDesc('sort_stamp')->take(8)->values()->all();
+            }
+        }
 
         $salesRevenue = $this->balanceTotal($periodBalances, ['41000', '42000']);
         $costOfSales = $this->balanceTotal($periodBalances, ['51000']);
         $grossMargin = $salesRevenue - $costOfSales;
         $adjustmentLosses = $this->balanceTotal($periodBalances, ['52000', '52010', '52020', '52030', '52040']);
         $operatingExpenses = $this->balanceTotal($periodBalances, ChartOfAccounts::operatingExpenseCodes());
-        $supplierPayments = $this->periodEntryTotal($periodEntries, 'supplier_payment', 'credit');
-        $customerCollections = $this->periodEntryTotal($periodEntries, 'customer_collection', 'debit');
+        $supplierPayments = round($supplierPayments, 2);
+        $customerCollections = round($customerCollections, 2);
         $fixedAssetAdditions = $this->balanceTotal($periodBalances, ['17200', '17300', '17400', '17500', '17900']);
         $depreciationExpense = $this->balanceTotal($periodBalances, ChartOfAccounts::depreciationExpenseCodes());
         $netProfit = $grossMargin - $operatingExpenses - $depreciationExpense - $adjustmentLosses;
@@ -164,13 +190,13 @@ class AccountingLedgerService
                     'tone' => $netProfit >= 0 ? 'emerald' : 'rose',
                 ],
             ],
-            'recentEntries' => $periodEntries->sortByDesc('sort_stamp')->take(8)->values(),
+            'recentEntries' => collect($recent)->sortByDesc('sort_stamp')->take(8)->values(),
         ];
     }
 
     public function chartData(User $user, Carbon $to): array
     {
-        $balances = $this->accountBalances($this->journalEntries($user, null, $to));
+        $balances = $this->accountBalances($this->streamEntries($user, null, $to));
         $groupedAccounts = collect(ChartOfAccounts::groupedAccounts($user->client))
             ->map(function (array $accounts, string $category) use ($balances) {
                 return collect($accounts)
@@ -201,11 +227,18 @@ class AccountingLedgerService
 
     public function generalLedger(User $user, Carbon $from, Carbon $to, ?string $accountCode = null): array
     {
-        $entriesToDate = $this->journalEntries($user, null, $to);
-        $rows = $this->flattenLedgerRows($entriesToDate, $accountCode);
-
         $runningByAccount = [];
-        $openingBalance = 0.0;
+        $period = collect();
+        foreach ($this->streamEntries($user, null, $to) as $entry) {
+            if ($entry['entry_date']->lt($from)) {
+                $this->addEntry($runningByAccount, $entry);
+            } elseif (!$accountCode || in_array($accountCode, array_column($entry['lines'], 'account_code'), true)) {
+                $period->push($entry);
+            }
+        }
+        $rows = $this->flattenLedgerRows($period, $accountCode);
+        unset($period);
+        $openingBalance = $runningByAccount[$accountCode] ?? 0.0;
         $closingBalance = 0.0;
         $periodDebit = 0.0;
         $periodCredit = 0.0;
@@ -222,14 +255,6 @@ class AccountingLedgerService
                 (float) $row['credit'],
                 $account['normal_balance']
             );
-
-            if ($row['entry_date']->lt($from)) {
-                if ($accountCode && $code === $accountCode) {
-                    $openingBalance = $runningByAccount[$code];
-                }
-
-                continue;
-            }
 
             if ($row['entry_date']->gt($to)) {
                 continue;
@@ -265,7 +290,7 @@ class AccountingLedgerService
 
     public function trialBalance(User $user, Carbon $asOf): array
     {
-        $balances = $this->accountBalances($this->journalEntries($user, null, $asOf));
+        $balances = $this->accountBalances($this->streamEntries($user, null, $asOf));
 
         $rows = collect(ChartOfAccounts::accountsForClient($user->client))
             ->map(function (array $account) use ($balances) {
@@ -298,7 +323,7 @@ class AccountingLedgerService
 
     public function profitAndLoss(User $user, Carbon $from, Carbon $to): array
     {
-        $balances = $this->accountBalances($this->journalEntries($user, $from, $to));
+        $balances = $this->accountBalances($this->streamEntries($user, $from, $to));
         $sections = collect(ChartOfAccounts::profitAndLossSections())
             ->map(fn (array $section) => $this->statementSection($section, $balances))
             ->values();
@@ -330,7 +355,7 @@ class AccountingLedgerService
 
     public function balanceSheet(User $user, Carbon $asOf): array
     {
-        $balances = $this->accountBalances($this->journalEntries($user, null, $asOf));
+        $balances = $this->accountBalances($this->streamEntries($user, null, $asOf));
         $sections = collect(ChartOfAccounts::balanceSheetSections())
             ->map(fn (array $section) => $this->statementSection($section, $balances))
             ->keyBy('key');
@@ -424,17 +449,17 @@ class AccountingLedgerService
         ];
     }
 
-    private function saleEntries(User $user, ?Carbon $from, ?Carbon $to): Collection
+    private function saleEntries(User $user, ?Carbon $from, ?Carbon $to): iterable
     {
         return Sale::query()
-            ->with(['items', 'payments:id,sale_id,amount,reversal_of_payment_id', 'customer:id,name', 'servedByUser:id,name', 'approvedByUser:id,name'])
+            ->with(['items:id,sale_id,quantity,purchase_price', 'payments:id,sale_id,amount,reversal_of_payment_id', 'customer:id,name', 'servedByUser:id,name', 'approvedByUser:id,name'])
             ->where('client_id', $user->client_id)
             ->where('branch_id', $user->branch_id)
             ->where('status', 'approved')
             ->where('is_active', true)
             ->when($from, fn ($query) => $query->whereDate('sale_date', '>=', $from->toDateString()))
             ->when($to, fn ($query) => $query->whereDate('sale_date', '<=', $to->toDateString()))
-            ->get()
+            ->lazyById(100)
             ->map(function (Sale $sale) {
                 $entryDate = Carbon::parse($sale->sale_date, config('app.timezone'))->startOfDay();
 
@@ -542,7 +567,7 @@ class AccountingLedgerService
         return round(min($totalAmount, $recordedUpfront > 0 ? $recordedUpfront : $cumulativeReceived), 2);
     }
 
-    private function insurancePaymentEntries(User $user, ?Carbon $from, ?Carbon $to): Collection
+    private function insurancePaymentEntries(User $user, ?Carbon $from, ?Carbon $to): iterable
     {
         return InsurancePayment::query()
             ->with(['sale:id,invoice_number', 'insurer:id,name', 'receivedByUser:id,name'])
@@ -552,8 +577,7 @@ class AccountingLedgerService
                 $from ?? Carbon::create(2000, 1, 1, 0, 0, 0, config('app.timezone')),
                 $to ?? Carbon::now(config('app.timezone'))->endOfDay(),
             ])
-            ->orderBy('payment_date')
-            ->get()
+            ->lazyById(100)
             ->map(function (InsurancePayment $payment) {
                 $entryDate = $payment->payment_date instanceof Carbon
                     ? $payment->payment_date->copy()
@@ -591,7 +615,7 @@ class AccountingLedgerService
             });
     }
 
-    private function insuranceClaimAdjustmentEntries(User $user, ?Carbon $from, ?Carbon $to): Collection
+    private function insuranceClaimAdjustmentEntries(User $user, ?Carbon $from, ?Carbon $to): iterable
     {
         return InsuranceClaimAdjustment::query()
             ->with(['sale:id,invoice_number', 'insurer:id,name', 'createdByUser:id,name'])
@@ -601,8 +625,7 @@ class AccountingLedgerService
                 $from ?? Carbon::create(2000, 1, 1, 0, 0, 0, config('app.timezone')),
                 $to ?? Carbon::now(config('app.timezone'))->endOfDay(),
             ])
-            ->orderBy('adjustment_date')
-            ->get()
+            ->lazyById(100)
             ->map(function (InsuranceClaimAdjustment $adjustment) {
                 $entryDate = $adjustment->adjustment_date instanceof Carbon
                     ? $adjustment->adjustment_date->copy()
@@ -630,7 +653,7 @@ class AccountingLedgerService
             });
     }
 
-    private function customerPaymentEntries(User $user, ?Carbon $from, ?Carbon $to): Collection
+    private function customerPaymentEntries(User $user, ?Carbon $from, ?Carbon $to): iterable
     {
         return Payment::query()
             ->with(['sale:id,invoice_number', 'customer:id,name', 'receivedByUser:id,name'])
@@ -640,8 +663,7 @@ class AccountingLedgerService
                 $from ?? Carbon::create(2000, 1, 1, 0, 0, 0, config('app.timezone')),
                 $to ?? Carbon::now(config('app.timezone'))->endOfDay(),
             ])
-            ->orderBy('payment_date')
-            ->get()
+            ->lazyById(100)
             ->map(function (Payment $payment) {
                 $entryDate = $payment->payment_date instanceof Carbon
                     ? $payment->payment_date->copy()
@@ -683,7 +705,7 @@ class AccountingLedgerService
             });
     }
 
-    private function purchaseEntries(User $user, ?Carbon $from, ?Carbon $to): Collection
+    private function purchaseEntries(User $user, ?Carbon $from, ?Carbon $to): iterable
     {
         return Purchase::query()
             ->with(['supplier:id,name', 'createdByUser:id,name'])
@@ -696,7 +718,7 @@ class AccountingLedgerService
             })
             ->when($from, fn ($query) => $query->whereDate('purchase_date', '>=', $from->toDateString()))
             ->when($to, fn ($query) => $query->whereDate('purchase_date', '<=', $to->toDateString()))
-            ->get()
+            ->lazyById(100)
             ->map(function (Purchase $purchase) {
                 $entryDate = Carbon::parse($purchase->purchase_date, config('app.timezone'))->startOfDay();
                 $amount = (float) $purchase->total_amount;
@@ -741,13 +763,13 @@ class AccountingLedgerService
             });
     }
 
-    private function purchaseCancellationEntries(User $user, ?Carbon $from, ?Carbon $to): Collection
+    private function purchaseCancellationEntries(User $user, ?Carbon $from, ?Carbon $to): iterable
     {
         return \App\Models\PurchaseCancellation::with('purchase.supplier')
             ->where('client_id', $user->client_id)->where('branch_id', $user->branch_id)
             ->when($from, fn ($query) => $query->where('effective_at', '>=', $from))
             ->when($to, fn ($query) => $query->where('effective_at', '<=', $to))
-            ->get()->map(fn ($cancellation) => $this->entry(
+            ->lazyById(100)->map(fn ($cancellation) => $this->entry(
                 'purchase_cancellation', $cancellation->effective_at,
                 $cancellation->purchase->invoice_number, 'Purchase cancellation: ' . $cancellation->reason,
                 [$this->line('21000', (float) $cancellation->amount, 0), $this->line('12100', 0, (float) $cancellation->amount)],
@@ -756,7 +778,7 @@ class AccountingLedgerService
             ));
     }
 
-    private function supplierPaymentEntries(User $user, ?Carbon $from, ?Carbon $to): Collection
+    private function supplierPaymentEntries(User $user, ?Carbon $from, ?Carbon $to): iterable
     {
         return SupplierPayment::query()
             ->with(['purchase:id,invoice_number,is_active', 'supplier:id,name', 'paidByUser:id,name'])
@@ -766,8 +788,7 @@ class AccountingLedgerService
                 $from ?? Carbon::create(2000, 1, 1, 0, 0, 0, config('app.timezone')),
                 $to ?? Carbon::now(config('app.timezone'))->endOfDay(),
             ])
-            ->orderBy('payment_date')
-            ->get()
+            ->lazyById(100)
             ->map(function (SupplierPayment $payment) {
                 $entryDate = $payment->payment_date instanceof Carbon
                     ? $payment->payment_date->copy()
@@ -798,7 +819,7 @@ class AccountingLedgerService
             });
     }
 
-    private function stockAdjustmentEntries(User $user, ?Carbon $from, ?Carbon $to): Collection
+    private function stockAdjustmentEntries(User $user, ?Carbon $from, ?Carbon $to): iterable
     {
         return StockAdjustment::query()
             ->with([
@@ -814,8 +835,7 @@ class AccountingLedgerService
                 $from ?? Carbon::create(2000, 1, 1, 0, 0, 0, config('app.timezone')),
                 $to ?? Carbon::now(config('app.timezone'))->endOfDay(),
             ])
-            ->orderBy('adjustment_date')
-            ->get()
+            ->lazyById(100)
             ->map(function (StockAdjustment $adjustment) {
                 $entryDate = $adjustment->adjustment_date instanceof Carbon
                     ? $adjustment->adjustment_date->copy()
@@ -856,7 +876,7 @@ class AccountingLedgerService
             });
     }
 
-    private function expenseEntries(User $user, ?Carbon $from, ?Carbon $to): Collection
+    private function expenseEntries(User $user, ?Carbon $from, ?Carbon $to): iterable
     {
         return AccountingExpense::query()
             ->with(['enteredByUser:id,name'])
@@ -867,8 +887,7 @@ class AccountingLedgerService
                 $from ?? Carbon::create(2000, 1, 1, 0, 0, 0, config('app.timezone')),
                 $to ?? Carbon::now(config('app.timezone'))->endOfDay(),
             ])
-            ->orderBy('expense_date')
-            ->get()
+            ->lazyById(100)
             ->map(function (AccountingExpense $expense) {
                 $entryDate = $expense->expense_date instanceof Carbon
                     ? $expense->expense_date->copy()
@@ -896,7 +915,7 @@ class AccountingLedgerService
             });
     }
 
-    private function fixedAssetAcquisitionEntries(User $user, ?Carbon $from, ?Carbon $to): Collection
+    private function fixedAssetAcquisitionEntries(User $user, ?Carbon $from, ?Carbon $to): iterable
     {
         return FixedAsset::query()
             ->with(['enteredByUser:id,name'])
@@ -905,8 +924,7 @@ class AccountingLedgerService
             ->where('is_active', true)
             ->when($from, fn ($query) => $query->whereDate('acquisition_date', '>=', $from->toDateString()))
             ->when($to, fn ($query) => $query->whereDate('acquisition_date', '<=', $to->toDateString()))
-            ->orderBy('acquisition_date')
-            ->get()
+            ->lazyById(100)
             ->map(function (FixedAsset $asset) {
                 $entryDate = Carbon::parse($asset->acquisition_date, config('app.timezone'))->startOfDay();
                 $amount = (float) $asset->acquisition_cost;
@@ -932,7 +950,7 @@ class AccountingLedgerService
             });
     }
 
-    private function fixedAssetDepreciationEntries(User $user, ?Carbon $from, ?Carbon $to): Collection
+    private function fixedAssetDepreciationEntries(User $user, ?Carbon $from, ?Carbon $to): iterable
     {
         $periodStart = $from ?? Carbon::create(2000, 1, 1, 0, 0, 0, config('app.timezone'));
         $periodEnd = $to ?? Carbon::now(config('app.timezone'))->endOfDay();
@@ -942,7 +960,7 @@ class AccountingLedgerService
             ->where('branch_id', $user->branch_id)
             ->where('is_active', true)
             ->whereDate('acquisition_date', '<=', $periodEnd->toDateString())
-            ->get()
+            ->lazyById(100)
             ->flatMap(function (FixedAsset $asset) use ($periodStart, $periodEnd) {
                 $monthly = $asset->monthlyDepreciationAmount();
 
@@ -1023,7 +1041,7 @@ class AccountingLedgerService
             ->values();
     }
 
-    private function accountBalances(Collection $entries): array
+    private function accountBalances(iterable $entries): array
     {
         $balances = [];
 
@@ -1032,17 +1050,22 @@ class AccountingLedgerService
         }
 
         foreach ($entries as $entry) {
-            foreach ($entry['lines'] as $line) {
-                $balances[$line['account_code']] = $this->applyMovement(
-                    (float) ($balances[$line['account_code']] ?? 0.0),
-                    (float) $line['debit'],
-                    (float) $line['credit'],
-                    $line['normal_balance']
-                );
-            }
+            $this->addEntry($balances, $entry);
         }
 
         return $balances;
+    }
+
+    private function addEntry(array &$balances, array $entry): void
+    {
+        foreach ($entry['lines'] as $line) {
+            $balances[$line['account_code']] = $this->applyMovement(
+                (float) ($balances[$line['account_code']] ?? 0.0),
+                (float) $line['debit'],
+                (float) $line['credit'],
+                $line['normal_balance']
+            );
+        }
     }
 
     private function periodAccountTotal(Collection $entries, array $accountCodes, string $side): float
@@ -1050,14 +1073,6 @@ class AccountingLedgerService
         return round($entries
             ->flatMap(fn (array $entry) => $entry['lines'])
             ->filter(fn (array $line) => in_array($line['account_code'], $accountCodes, true))
-            ->sum($side), 2);
-    }
-
-    private function periodEntryTotal(Collection $entries, string $sourceType, string $side): float
-    {
-        return round($entries
-            ->filter(fn (array $entry) => $entry['source_type'] === $sourceType)
-            ->flatMap(fn (array $entry) => $entry['lines'])
             ->sum($side), 2);
     }
 

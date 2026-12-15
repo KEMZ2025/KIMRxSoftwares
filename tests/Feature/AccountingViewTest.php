@@ -24,6 +24,34 @@ class AccountingViewTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_overview_streams_history_but_only_reports_sales_for_the_selected_day(): void
+    {
+        [$user, $clientId, $branchId] = $this->createUserContext();
+        $today = Carbon::today();
+        $customerId = $this->createCustomer($clientId, 'History Customer', 100000, 0);
+        foreach (range(1, 225) as $i) {
+            Sale::create([
+                'client_id' => $clientId, 'branch_id' => $branchId, 'served_by' => $user->id,
+                'customer_id' => $customerId, 'invoice_number' => "HIST-$i",
+                'sale_type' => 'retail', 'status' => 'approved', 'is_active' => true,
+                'payment_type' => 'credit', 'payment_method' => 'Cash',
+                'subtotal' => 100, 'total_amount' => 100, 'balance_due' => 100,
+                'amount_paid' => 0, 'amount_received' => 0, 'upfront_amount_paid' => 0,
+                'sale_date' => $today->copy()->addDays($i <= 110 ? -1 : ($i === 225 ? 1 : 0)),
+            ]);
+        }
+
+        DB::enableQueryLog();
+        $summary = app(AccountingLedgerService::class)->buildHomeSummary($user, $today, $today->copy()->endOfDay());
+        $queries = collect(DB::getQueryLog())->pluck('query');
+        DB::disableQueryLog();
+        $this->assertCount(3, $queries->filter(fn ($sql) => str_contains($sql, 'from "sales"') && str_contains($sql, 'limit 100')));
+        $cards = collect($summary['summaryCards'])->pluck('value', 'label');
+        $this->assertEquals(22400, $cards['Open Receivables']);
+        $this->assertEquals(11400, $cards['Period Sales Revenue']);
+        $this->assertSame(range(224, 217), $summary['recentEntries']->pluck('source_id')->all());
+    }
+
     public function test_customer_collection_is_not_counted_again_as_sale_approval_cash(): void
     {
         [$user, $clientId, $branchId] = $this->createUserContext();
