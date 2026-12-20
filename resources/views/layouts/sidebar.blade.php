@@ -711,6 +711,10 @@
             </details>
         @endif
 
+        @if ($tenantWorkspaceActive)
+            @include('layouts.christmas', ['onLogin' => false])
+        @endif
+
         <button type="button" class="menu-link menu-button theme-toggle" id="themeToggle" data-tooltip="Dark Mode" aria-label="Switch to dark mode" aria-pressed="false">
             <span class="menu-short theme-toggle-icon" aria-hidden="true">
                 <svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" focusable="false">

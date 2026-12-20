@@ -1,0 +1,138 @@
+@if (now('Africa/Kampala')->toDateString() >= '2026-12-01' && now('Africa/Kampala')->toDateString() <= '2027-01-01')
+<style>
+    #kr-holiday { display: contents; }
+    #kr-holiday[hidden], #kr-lights[hidden], #kr-greeting[hidden],
+    .sidebar.collapsed #kr-greeting { display: none !important; }
+    #kr-greeting { text-align:center; margin:10px 0 5px; font:600 13px/1.45 system-ui,sans-serif; color:#096249; }
+    html[data-theme="dark"] #kr-greeting { color:#8ae5bd; }
+    #kr-greeting small { display:block; font-size:10px; font-weight:500; }
+    #kr-light-switch.kr-login-switch {
+        display:flex; align-items:center; gap:6px; margin:4px auto; padding:6px;
+        background:transparent; border:0; color:#38536b; font:500 13px system-ui; cursor:pointer;
+    }
+    #kr-light-switch svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.8; }
+    #kr-light-switch[aria-pressed="false"] svg { opacity:.5; }
+    #kr-lights, #kr-lights * { pointer-events:none !important; user-select:none; }
+    #kr-lights {
+        position:fixed; inset:0; z-index:1000; overflow:hidden; contain:strict;
+        display:flex; --drop:4px; --size:4px; opacity:.78;
+    }
+    #kr-lights.kr-full { --drop:12px; --size:7px; opacity:1; }
+    #kr-lights .kr-loop { position:relative; flex:1; height:var(--drop); }
+    #kr-lights svg { display:block; width:100%; height:100%; }
+    #kr-lights .kr-bulb {
+        position:absolute; width:var(--size); height:calc(var(--size) * 1.55);
+        transform-origin:50% 0; border-radius:45% 45% 65% 65% / 35% 35% 80% 80%;
+        background:radial-gradient(ellipse at 35% 35%, white 0%, currentColor 48%, #0004 130%), currentColor;
+        box-shadow:0 0 5px currentColor, 0 0 11px currentColor;
+        animation:kr-twinkle 3s ease-in-out infinite alternate;
+    }
+    #kr-lights .kr-bulb::before {
+        content:""; position:absolute; bottom:85%; left:15%; width:70%; height:34%;
+        background:#244338; border-radius:1px;
+    }
+    #kr-lights .kr-flake {
+        position:absolute; top:-24px; font:16px/1 "Segoe UI Symbol",sans-serif;
+        animation:kr-fall linear infinite; opacity:.52;
+    }
+    @keyframes kr-twinkle { from { opacity:.55 } to { opacity:1 } }
+    @keyframes kr-fall {
+        from { transform:translate(-18px,0) rotate(0deg) }
+        50% { transform:translate(28px,52vh) rotate(130deg) }
+        to { transform:translate(-10px,calc(100vh + 48px)) rotate(300deg) }
+    }
+    @media (prefers-reduced-motion: reduce) {
+        #kr-lights .kr-bulb { animation:none; }
+        #kr-lights .kr-flake { display:none; }
+    }
+    @media (max-width:600px) {
+        #kr-lights.kr-full { --drop:7px; --size:5px; }
+        #kr-lights .kr-flake:nth-child(even) { display:none; }
+    }
+    @media print { #kr-holiday, #kr-lights { display:none !important; } }
+</style>
+<div id="kr-holiday" hidden>
+    @if ($onLogin || request()->routeIs('dashboard'))
+        <div id="kr-greeting">Merry Christmas and a Prosperous New Year!<small>From KIM DIGICORE LTD</small></div>
+    @endif
+    <button type="button" id="kr-light-switch" class="{{ $onLogin ? 'kr-login-switch' : 'menu-link menu-button' }}"
+            aria-label="Christmas lights" data-tooltip="Christmas lights" aria-pressed="true">
+        <span class="{{ $onLogin ? '' : 'menu-short' }}" aria-hidden="true">
+            <svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M15 14c.2-1 .7-1.7 1.5-2.5A6.5 6.5 0 1 0 7.5 12c.7.7 1.3 1.5 1.5 2.5M9 18h6M10 22h4"/>
+            </svg>
+        </span>
+        <span class="{{ $onLogin ? '' : 'menu-label' }}">Christmas lights: <span id="kr-state"></span></span>
+    </button>
+</div>
+<script>
+(() => {
+    const panel = document.getElementById('kr-holiday');
+    const button = document.getElementById('kr-light-switch');
+    const greeting = document.getElementById('kr-greeting');
+    const key = 'kimrx:christmas:2026';
+    const end = Date.parse('2027-01-02T00:00:00+03:00');
+    const layer = document.createElement('div');
+    layer.id = 'kr-lights';
+    layer.setAttribute('aria-hidden', 'true');
+    if (greeting) layer.className = 'kr-full';
+    const colors = ['#ff364d','#ffb300','#00bf80','#4196ff','#ffbf38'];
+    const loops = Math.max(2, Math.min(9, Math.round(innerWidth / 290)));
+    for (let i = 0; i < loops; i++) {
+        const loop = document.createElement('div');
+        loop.className = 'kr-loop';
+        loop.innerHTML = '<svg viewBox="0 0 100 100" preserveAspectRatio="none"><path d="M0 0 Q50 192 100 0" fill="none" stroke="#25493e" stroke-width="1.4" vector-effect="non-scaling-stroke"/></svg>';
+        for (let n = 0; n < 8; n++) {
+            const bulb = document.createElement('span');
+            const x = (n + .5) / 8;
+            bulb.className = 'kr-bulb';
+            Object.assign(bulb.style, {
+                left: x * 100 + '%', top: 'calc(' + 384*x*(1-x) + '% + 1px)',
+                transform: 'translateX(-50%) rotate(' + (x-.5)*38 + 'deg)',
+                color: colors[(8*i+n) % colors.length], animationDelay: -(i+n)*1.47 + 's'
+            });
+            loop.append(bulb);
+        }
+        layer.append(loop);
+    }
+    if (greeting) {
+        for (let i = 0; i < 14; i++) {
+            const flake = document.createElement('span');
+            flake.className = 'kr-flake';
+            flake.textContent = ['\u2744','\u2726','\u2740'][i%3];
+            Object.assign(flake.style, {
+                color: ['#73bae4','#db9e12','#ef8091'][i%3], left: (i+.5)*100/14 + '%',
+                animationDuration: 15 + i%6 + 's', animationDelay: -(i*7%17) + 's'
+            });
+            layer.append(flake);
+        }
+    }
+    function show(enabled) {
+        layer.hidden = !enabled;
+        if (greeting) greeting.hidden = !enabled;
+        button.setAttribute('aria-pressed', String(enabled));
+        document.getElementById('kr-state').textContent = enabled ? 'On' : 'Off';
+    }
+    button.addEventListener('click', () => {
+        show(layer.hidden);
+        try { localStorage.setItem(key, layer.hidden ? 'off' : 'on'); } catch {}
+    });
+    let timer;
+    function refresh() {
+        clearTimeout(timer);
+        const remaining = end - Date.now();
+        if (remaining <= 0) {
+            panel.hidden = layer.hidden = true;
+            return;
+        }
+        try { show(localStorage.getItem(key) !== 'off'); } catch { show(!layer.hidden); }
+        panel.hidden = false;
+        timer = setTimeout(refresh, Math.min(remaining, 86400000));
+    }
+    refresh();
+    document.body.append(layer);
+    window.addEventListener('pageshow', refresh);
+    window.addEventListener('storage', e => { if (e.key === key) refresh(); });
+})();
+</script>
+@endif
