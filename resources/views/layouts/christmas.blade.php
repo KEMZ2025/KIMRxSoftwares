@@ -35,6 +35,15 @@
         position:absolute; top:-24px; font:16px/1 "Segoe UI Symbol",sans-serif;
         animation:kr-fall linear infinite; opacity:.52;
     }
+    #kr-lights:not(.kr-full) .kr-flake {
+        color:#248fcb; opacity:.64; animation-name:kr-edge-fall;
+    }
+    html[data-theme="dark"] #kr-lights:not(.kr-full) .kr-flake { color:#bceaff; }
+    @keyframes kr-edge-fall {
+        from { transform:translate(-50%,0) rotate(0deg) }
+        50% { transform:translate(-20%,52vh) rotate(130deg) }
+        to { transform:translate(-50%,calc(100vh + 48px)) rotate(300deg) }
+    }
     @keyframes kr-twinkle { from { opacity:.55 } to { opacity:1 } }
     @keyframes kr-fall {
         from { transform:translate(-18px,0) rotate(0deg) }
@@ -95,17 +104,20 @@
         }
         layer.append(loop);
     }
-    if (greeting) {
-        for (let i = 0; i < 14; i++) {
-            const flake = document.createElement('span');
-            flake.className = 'kr-flake';
-            flake.textContent = ['\u2744','\u2726','\u2740'][i%3];
-            Object.assign(flake.style, {
-                color: ['#73bae4','#db9e12','#ef8091'][i%3], left: (i+.5)*100/14 + '%',
-                animationDuration: 15 + i%6 + 's', animationDelay: -(i*7%17) + 's'
-            });
-            layer.append(flake);
-        }
+    // Keep both edges populated when the mobile layout hides alternate flakes.
+    const edges = [3, 7, 96, 92, 10, 4, 90, 97];
+    const count = greeting ? 14 : edges.length;
+    for (let i = 0; i < count; i++) {
+        const flake = document.createElement('span');
+        flake.className = 'kr-flake';
+        flake.textContent = greeting ? ['\u2744','\u2726','\u2740'][i%3] : '\u2744';
+        if (greeting) flake.style.color = ['#73bae4','#db9e12','#ef8091'][i%3];
+        const duration = 15 + i%6;
+        Object.assign(flake.style, {
+            left: (greeting ? (i+.5)*100/count : edges[i]) + '%',
+            animationDuration: duration + 's', animationDelay: -duration*(i+.5)/count + 's'
+        });
+        layer.append(flake);
     }
     function show(enabled) {
         layer.hidden = !enabled;
