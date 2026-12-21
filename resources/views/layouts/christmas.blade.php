@@ -25,7 +25,7 @@
         transform-origin:50% 0; border-radius:45% 45% 65% 65% / 35% 35% 80% 80%;
         background:radial-gradient(ellipse at 35% 35%, white 0%, currentColor 48%, #0004 130%), currentColor;
         box-shadow:0 0 5px currentColor, 0 0 11px currentColor;
-        animation:kr-twinkle 3s ease-in-out infinite alternate;
+        animation:kr-twinkle 3.2s ease-in-out infinite;
     }
     #kr-lights .kr-bulb::before {
         content:""; position:absolute; bottom:85%; left:15%; width:70%; height:34%;
@@ -44,6 +44,8 @@
         animation-name:kr-sway; opacity:.84;
     }
     #kr-lights.kr-full .kr-ornament { font-size:21px; --drift:15px; }
+    #kr-lights .kr-ornament.kr-gift { top:-38px; font-size:24px; }
+    #kr-lights.kr-full .kr-ornament.kr-gift { font-size:30px; }
     @keyframes kr-sway {
         from { transform:translate(-50%,0) rotate(-12deg) }
         50% { transform:translate(calc(-50% + var(--drift,4px)),52vh) rotate(12deg) }
@@ -54,7 +56,10 @@
         50% { transform:translate(-20%,52vh) rotate(130deg) }
         to { transform:translate(-50%,calc(100vh + 48px)) rotate(300deg) }
     }
-    @keyframes kr-twinkle { from { opacity:.55 } to { opacity:1 } }
+    @keyframes kr-twinkle {
+        0%, 54%, 100% { opacity:1; }
+        68%, 85% { opacity:0; }
+    }
     @keyframes kr-fall {
         from { transform:translate(-18px,0) rotate(0deg) }
         50% { transform:translate(28px,52vh) rotate(130deg) }
@@ -66,7 +71,10 @@
     }
     @media (max-width:600px) {
         #kr-lights.kr-full { --drop:7px; --size:5px; }
-        #kr-lights .kr-flake:nth-child(even) { display:none; }
+        #kr-lights .kr-ornament.kr-gift { font-size:20px; }
+        #kr-lights.kr-full .kr-ornament.kr-gift { font-size:25px; }
+        #kr-lights .kr-flake:not(.kr-gift):nth-child(even),
+        #kr-lights .kr-desktop-gift { display:none; }
     }
     @media print { #kr-holiday, #kr-lights { display:none !important; } }
 </style>
@@ -108,7 +116,7 @@
             Object.assign(bulb.style, {
                 left: x * 100 + '%', top: 'calc(' + 384*x*(1-x) + '% + 1px)',
                 transform: 'translateX(-50%) rotate(' + (x-.5)*38 + 'deg)',
-                color: colors[(8*i+n) % colors.length], animationDelay: -(i+n)*1.47 + 's'
+                color: colors[(8*i+n) % colors.length]
             });
             loop.append(bulb);
         }
@@ -116,14 +124,19 @@
     }
     // Keep both edges populated when the mobile layout hides alternate flakes.
     const edges = [3, 7, 96, 92, 10, 4, 90, 97];
-    const ornaments = ['🎄','🎁','🧑‍🎄'];
-    const slots = greeting ? [1, 5, 8, 12] : [1, 6];
-    const count = greeting ? 14 : edges.length;
+    const ornaments = ['🎄','🧑‍🎄'];
+    const gifts = greeting ? [1, 6, 11] : [1, 6];
+    const slots = greeting ? [3, 8, 14] : [2, 5];
+    const count = greeting ? 16 : edges.length;
     for (let i = 0; i < count; i++) {
         const flake = document.createElement('span');
         flake.className = 'kr-flake';
         let icon = slots.indexOf(i);
-        if (icon >= 0) {
+        if (gifts.includes(i)) {
+            flake.classList.add('kr-ornament', 'kr-gift');
+            if (i === 6) flake.classList.add('kr-desktop-gift');
+            flake.textContent = '🎁';
+        } else if (icon >= 0) {
             flake.classList.add('kr-ornament');
             flake.textContent = ornaments[icon % ornaments.length];
             // Change the icon only between passes, while it is off screen.
