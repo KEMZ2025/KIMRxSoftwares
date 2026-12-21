@@ -39,6 +39,16 @@
         color:#248fcb; opacity:.64; animation-name:kr-edge-fall;
     }
     html[data-theme="dark"] #kr-lights:not(.kr-full) .kr-flake { color:#bceaff; }
+    #kr-lights .kr-flake.kr-ornament {
+        font:17px/1 "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif;
+        animation-name:kr-sway; opacity:.84;
+    }
+    #kr-lights.kr-full .kr-ornament { font-size:21px; --drift:15px; }
+    @keyframes kr-sway {
+        from { transform:translate(-50%,0) rotate(-12deg) }
+        50% { transform:translate(calc(-50% + var(--drift,4px)),52vh) rotate(12deg) }
+        to { transform:translate(-50%,calc(100vh + 48px)) rotate(-12deg) }
+    }
     @keyframes kr-edge-fall {
         from { transform:translate(-50%,0) rotate(0deg) }
         50% { transform:translate(-20%,52vh) rotate(130deg) }
@@ -106,12 +116,25 @@
     }
     // Keep both edges populated when the mobile layout hides alternate flakes.
     const edges = [3, 7, 96, 92, 10, 4, 90, 97];
+    const ornaments = ['🎄','🎁','🧑‍🎄'];
+    const slots = greeting ? [1, 5, 8, 12] : [1, 6];
     const count = greeting ? 14 : edges.length;
     for (let i = 0; i < count; i++) {
         const flake = document.createElement('span');
         flake.className = 'kr-flake';
-        flake.textContent = greeting ? ['\u2744','\u2726','\u2740'][i%3] : '\u2744';
-        if (greeting) flake.style.color = ['#73bae4','#db9e12','#ef8091'][i%3];
+        let icon = slots.indexOf(i);
+        if (icon >= 0) {
+            flake.classList.add('kr-ornament');
+            flake.textContent = ornaments[icon % ornaments.length];
+            // Change the icon only between passes, while it is off screen.
+            flake.addEventListener('animationiteration', () => {
+                icon = (icon + 1) % ornaments.length;
+                flake.textContent = ornaments[icon];
+            });
+        } else {
+            flake.textContent = greeting ? ['\u2744','\u2726','\u2740'][i%3] : '\u2744';
+            if (greeting) flake.style.color = ['#73bae4','#db9e12','#ef8091'][i%3];
+        }
         const duration = 15 + i%6;
         Object.assign(flake.style, {
             left: (greeting ? (i+.5)*100/count : edges[i]) + '%',
