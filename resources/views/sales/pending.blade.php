@@ -47,6 +47,7 @@
     <div class="content" id="mainContent">
         <div class="topbar">
             <h3>Pending Sales</h3>
+            @stack('christmas-greeting')
         </div>
 
         <div class="panel">

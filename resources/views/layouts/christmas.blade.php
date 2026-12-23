@@ -1,12 +1,20 @@
 @if (now('Africa/Kampala')->toDateString() >= '2026-12-01' && now('Africa/Kampala')->toDateString() <= '2027-01-02')
 <style>
     #kr-holiday { display: contents; }
-    #kr-holiday[hidden], #kr-lights[hidden], html:not(.kr-holiday-on) #kr-greeting { display:none !important; }
+    #kr-holiday[hidden], #kr-lights[hidden], html.kr-holiday-ended #kr-greeting { display:none !important; }
     #kr-greeting {
         text-align:center; text-wrap:balance; color:#08764c;
         font:800 15px/1.4 system-ui,sans-serif; align-self:center;
     }
     #kr-holiday #kr-greeting { margin:10px 0 5px; font-size:13px; }
+    .topbar > #kr-greeting { margin-top:8px; }
+    @media (min-width:1201px) {
+        .topbar:has(> #kr-greeting) {
+            display:grid; grid-template-columns:minmax(0,1fr) minmax(280px,1fr);
+            column-gap:16px;
+        }
+        .topbar > #kr-greeting { grid-column:2; grid-row:1 / span 2; margin:0; }
+    }
     #kr-greeting small { display:block; margin-top:3px; color:#b12338; font-size:12px; font-weight:700; }
     html[data-theme="dark"] #kr-greeting { color:#8ae5bd; }
     html[data-theme="dark"] #kr-greeting small { color:#ffa3af; }
@@ -90,16 +98,14 @@
     @media print { #kr-holiday, #kr-lights, #kr-greeting { display:none !important; } }
 </style>
 <div id="kr-holiday" hidden>
-    @if ($onLogin || request()->routeIs('dashboard'))
-        @push('christmas-greeting')
-            <div id="kr-greeting">
-                <span aria-hidden="true">🎄</span> MERRY CHRISTMAS AND A PROSPEROUS 2027! <span aria-hidden="true">🎁</span>
-                <small>FROM KIM DIGICORE LIMITED</small>
-            </div>
-        @endpush
-        @if ($onLogin)
-            @stack('christmas-greeting')
-        @endif
+    @push('christmas-greeting')
+        <div id="kr-greeting">
+            <span aria-hidden="true">🎄</span> MERRY CHRISTMAS AND A PROSPEROUS 2027! <span aria-hidden="true">🎁</span>
+            <small>FROM KIM DIGICORE LIMITED</small>
+        </div>
+    @endpush
+    @if ($onLogin)
+        @stack('christmas-greeting')
     @endif
     <button type="button" id="kr-light-switch" class="{{ $onLogin ? 'kr-login-switch' : 'menu-link menu-button' }}"
             aria-label="Christmas lights" data-tooltip="Christmas lights" aria-pressed="true">
@@ -176,7 +182,6 @@
     }
     function show(enabled) {
         layer.hidden = !enabled;
-        document.documentElement.classList.toggle('kr-holiday-on', enabled);
         button.setAttribute('aria-pressed', String(enabled));
         document.getElementById('kr-state').textContent = enabled ? 'On' : 'Off';
     }
@@ -189,7 +194,7 @@
         clearTimeout(timer);
         const remaining = end - Date.now();
         if (remaining <= 0) {
-            document.documentElement.classList.remove('kr-holiday-on');
+            document.documentElement.classList.add('kr-holiday-ended');
             panel.hidden = layer.hidden = true;
             return;
         }

@@ -109,6 +109,7 @@
             Recorded payment: {{ number_format((float) $sale->amount_received, 2) }}
             via {{ $sale->payment_method ?? 'Not set' }}.
         </p>
+        @stack('christmas-greeting')
     </div>
 
     <div class="panel">
