@@ -1,11 +1,22 @@
-@if (now('Africa/Kampala')->toDateString() >= '2026-12-01' && now('Africa/Kampala')->toDateString() <= '2027-01-01')
+@if (now('Africa/Kampala')->toDateString() >= '2026-12-01' && now('Africa/Kampala')->toDateString() <= '2027-01-02')
 <style>
     #kr-holiday { display: contents; }
-    #kr-holiday[hidden], #kr-lights[hidden], #kr-greeting[hidden],
-    .sidebar.collapsed #kr-greeting { display: none !important; }
-    #kr-greeting { text-align:center; margin:10px 0 5px; font:600 13px/1.45 system-ui,sans-serif; color:#096249; }
+    #kr-holiday[hidden], #kr-lights[hidden], html:not(.kr-holiday-on) #kr-greeting { display:none !important; }
+    #kr-greeting {
+        text-align:center; text-wrap:balance; color:#08764c;
+        font:800 15px/1.4 system-ui,sans-serif; align-self:center;
+    }
+    #kr-holiday #kr-greeting { margin:10px 0 5px; font-size:13px; }
+    #kr-greeting small { display:block; margin-top:3px; color:#b12338; font-size:12px; font-weight:700; }
     html[data-theme="dark"] #kr-greeting { color:#8ae5bd; }
-    #kr-greeting small { display:block; font-size:10px; font-weight:500; }
+    html[data-theme="dark"] #kr-greeting small { color:#ffa3af; }
+    @media (min-width:1201px) {
+        :is(.dashboard-topbar,.desk-topbar) > #kr-greeting { flex:1 0 235px; }
+    }
+    @media (min-width:901px) and (max-width:1200px) {
+        :is(.dashboard-topbar,.desk-topbar):has(> #kr-greeting) { flex-wrap:wrap; }
+        :is(.dashboard-topbar,.desk-topbar) > #kr-greeting { flex-basis:100%; order:1; }
+    }
     #kr-light-switch.kr-login-switch {
         display:flex; align-items:center; gap:6px; margin:4px auto; padding:6px;
         background:transparent; border:0; color:#38536b; font:500 13px system-ui; cursor:pointer;
@@ -76,11 +87,19 @@
         #kr-lights .kr-flake:not(.kr-gift):nth-child(even),
         #kr-lights .kr-desktop-gift { display:none; }
     }
-    @media print { #kr-holiday, #kr-lights { display:none !important; } }
+    @media print { #kr-holiday, #kr-lights, #kr-greeting { display:none !important; } }
 </style>
 <div id="kr-holiday" hidden>
     @if ($onLogin || request()->routeIs('dashboard'))
-        <div id="kr-greeting">Merry Christmas and a Prosperous New Year!<small>From KIM DIGICORE LTD</small></div>
+        @push('christmas-greeting')
+            <div id="kr-greeting">
+                <span aria-hidden="true">🎄</span> MERRY CHRISTMAS AND A PROSPEROUS 2027! <span aria-hidden="true">🎁</span>
+                <small>FROM KIM DIGICORE LIMITED</small>
+            </div>
+        @endpush
+        @if ($onLogin)
+            @stack('christmas-greeting')
+        @endif
     @endif
     <button type="button" id="kr-light-switch" class="{{ $onLogin ? 'kr-login-switch' : 'menu-link menu-button' }}"
             aria-label="Christmas lights" data-tooltip="Christmas lights" aria-pressed="true">
@@ -96,9 +115,9 @@
 (() => {
     const panel = document.getElementById('kr-holiday');
     const button = document.getElementById('kr-light-switch');
-    const greeting = document.getElementById('kr-greeting');
+    const greeting = @json($onLogin || request()->routeIs('dashboard'));
     const key = 'kimrx:christmas:2026';
-    const end = Date.parse('2027-01-02T00:00:00+03:00');
+    const end = Date.parse('2027-01-03T00:00:00+03:00');
     const layer = document.createElement('div');
     layer.id = 'kr-lights';
     layer.setAttribute('aria-hidden', 'true');
@@ -157,7 +176,7 @@
     }
     function show(enabled) {
         layer.hidden = !enabled;
-        if (greeting) greeting.hidden = !enabled;
+        document.documentElement.classList.toggle('kr-holiday-on', enabled);
         button.setAttribute('aria-pressed', String(enabled));
         document.getElementById('kr-state').textContent = enabled ? 'On' : 'Off';
     }
@@ -170,6 +189,7 @@
         clearTimeout(timer);
         const remaining = end - Date.now();
         if (remaining <= 0) {
+            document.documentElement.classList.remove('kr-holiday-on');
             panel.hidden = layer.hidden = true;
             return;
         }
