@@ -21,7 +21,7 @@ class StockAdjustmentsTest extends TestCase
         $batch = $this->createBatchForUser($user);
         $this->actingAs($user);
         $route = route('stock.adjust.store', $batch->id);
-        $input = ['direction' => 'increase', 'reason' => 'count_gain', 'quantity' => 10, 'adjustment_date' => now()->format('Y-m-d\TH:i')];
+        $input = ['submission_token' => (string) \Illuminate\Support\Str::uuid(), 'direction' => 'increase', 'reason' => 'count_gain', 'quantity' => 10, 'adjustment_date' => now()->format('Y-m-d\TH:i')];
         \App\Models\StockMovement::create([
             'client_id' => $user->client_id, 'branch_id' => $user->branch_id,
             'product_id' => $batch->product_id, 'product_batch_id' => $batch->id,
@@ -29,14 +29,34 @@ class StockAdjustmentsTest extends TestCase
             'reference_id' => $batch->purchaseItem->purchase_id, 'quantity_in' => 10,
             'quantity_out' => 0, 'balance_after' => 20, 'created_by' => $user->id,
         ]);
-        $this->post($route, $input)->assertSessionHasErrors('quantity')->assertSessionHas('increase_review');
+        $this->post($route, $input)->assertSessionHasErrors('quantity')->assertSessionHas('adjustment_review');
         $this->assertEquals(20, $batch->fresh()->quantity_available);
-        $input['confirm_increase'] = session('increase_review');
+        $input['confirm_adjustment'] = session('adjustment_review');
         $this->get(route('stock.adjust.create', $batch))->assertSee('I verified');
         $this->post($route, $input)->assertRedirect(route('stock.index'));
+        $this->post($route, $input)->assertSessionHasErrors('submission_token');
+        $input['submission_token'] = (string) \Illuminate\Support\Str::uuid();
         $this->post($route, $input)->assertSessionHasErrors('quantity');
         $this->assertEquals(30, $batch->fresh()->quantity_available);
         $this->assertDatabaseCount('stock_adjustments', 1);
+    }
+
+    public function test_repeated_decreases_from_different_forms_require_review(): void
+    {
+        [$user] = $this->createUserContext();
+        $batch = $this->createBatchForUser($user);
+        $this->actingAs($user);
+        $url = route('stock.adjust.store', $batch);
+        $input = ['direction' => 'decrease', 'quantity' => 5, 'reason' => 'count_loss',
+            'submission_token' => (string) \Illuminate\Support\Str::uuid(), 'adjustment_date' => now()->toDateTimeString()];
+        $this->post($url, $input)->assertRedirect(route('stock.index'));
+        $this->post($url, $input)->assertSessionHasErrors('submission_token');
+        $input['submission_token'] = (string) \Illuminate\Support\Str::uuid();
+        $this->post($url, $input)->assertSessionHas('adjustment_review');
+        $this->assertEquals(15, $batch->fresh()->quantity_available);
+        $input['confirm_adjustment'] = session('adjustment_review');
+        $this->post($url, $input)->assertRedirect(route('stock.index'));
+        $this->assertEquals(10, $batch->fresh()->quantity_available);
     }
 
     public function test_profit_reports_match_ledger_and_show_gain_separately(): void
@@ -46,8 +66,9 @@ class StockAdjustmentsTest extends TestCase
         $batch = $this->createBatchForUser($user);
         $this->actingAs($user);
         $route = route('stock.adjust.store', $batch);
-        $input = ['quantity' => 3, 'adjustment_date' => now()->toDateTimeString(), 'direction' => 'increase', 'reason' => 'count_gain'];
+        $input = ['submission_token' => (string) \Illuminate\Support\Str::uuid(), 'quantity' => 3, 'adjustment_date' => now()->toDateTimeString(), 'direction' => 'increase', 'reason' => 'count_gain'];
         $this->post($route, $input)->assertRedirect(route('stock.index'));
+        $input['submission_token'] = (string) \Illuminate\Support\Str::uuid();
         $this->post($route, $input)->assertSessionHasErrors('quantity');
         $this->post($route, ['quantity' => 1, 'direction' => 'decrease', 'reason' => 'damaged'] + $input)
             ->assertRedirect(route('stock.index'));
@@ -109,7 +130,7 @@ class StockAdjustmentsTest extends TestCase
         $batch = $this->createBatchForUser($user);
         $this->actingAs($user);
         $route = route('stock.adjust.store', $batch->id);
-        $input = ['reason' => 'donation', 'quantity' => 3, 'adjustment_date' => now()->toDateTimeString()];
+        $input = ['submission_token' => (string) \Illuminate\Support\Str::uuid(), 'reason' => 'donation', 'quantity' => 3, 'adjustment_date' => now()->toDateTimeString()];
         $this->post($route, ['direction' => 'increase'] + $input)->assertSessionHasErrors('reason');
         $this->assertDatabaseCount('stock_adjustments', 0);
         $this->post($route, ['direction' => 'decrease'] + $input)->assertRedirect(route('stock.index'));
@@ -169,6 +190,7 @@ class StockAdjustmentsTest extends TestCase
         $this->createPendingSaleForBatch($user, $batch, 5);
 
         $response = $this->actingAs($user)->post(route('stock.adjust.store', $batch->id), [
+            'submission_token' => (string) \Illuminate\Support\Str::uuid(),
             'direction' => 'increase',
             'reason' => 'count_gain',
             'quantity' => 10,
@@ -220,6 +242,7 @@ class StockAdjustmentsTest extends TestCase
         $response = $this->from(route('stock.adjust.create', $batch->id))
             ->actingAs($user)
             ->post(route('stock.adjust.store', $batch->id), [
+                'submission_token' => (string) \Illuminate\Support\Str::uuid(),
                 'direction' => 'decrease',
                 'reason' => 'damaged',
                 'quantity' => 30,
@@ -327,6 +350,7 @@ class StockAdjustmentsTest extends TestCase
         $response = $this->from($createUrl)
             ->actingAs($user)
             ->post(route('stock.adjust.store', 'new'), [
+                'submission_token' => (string) \Illuminate\Support\Str::uuid(),
                 'product_id' => $product->id,
                 'batch_number' => 'FOUND-SAMPLE-001',
                 'expiry_date' => '2027-08-31',

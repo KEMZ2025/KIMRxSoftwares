@@ -58,6 +58,7 @@ class RetailOnlyPricingTest extends TestCase
             'created_at' => now(), 'updated_at' => now(),
         ]);
         $data = [
+            'submission_token' => (string) \Illuminate\Support\Str::uuid(),
             'invoice_number' => 'RETAIL-001', 'supplier_id' => $supplierId,
             'purchase_date' => now()->toDateString(), 'payment_type' => 'cash',
             'amount_paid' => 20, 'product_id' => [$productId],

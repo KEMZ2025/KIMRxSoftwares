@@ -122,6 +122,7 @@
 
             <form method="POST" action="{{ route('stock.adjust.store', $creatingBatch ? 'new' : $batch->id) }}">
                 @csrf
+                @include('partials.inventory-submission')
 
                 @if($creatingBatch)
                     <input type="hidden" name="product_id" value="{{ $product->id }}">
@@ -184,10 +185,10 @@
                 </div>
 
                 <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:16px;">
-                    @if(session('increase_review'))
-                        <label id="increaseReview">
-                            <input type="checkbox" name="confirm_increase" value="{{ session('increase_review') }}">
-                            I verified this is an additional stock increase.
+                    @if(session('adjustment_review'))
+                        <label id="adjustmentReview">
+                            <input type="checkbox" style="width:auto" name="confirm_adjustment" value="{{ session('adjustment_review') }}">
+                            I verified this is a separate stock adjustment.
                         </label>
                     @endif
                     <button type="submit" class="btn btn-save">Save Adjustment</button>
@@ -285,7 +286,7 @@
 
             directionInput.addEventListener('change', () => updateAdjustmentHelp());
             for (const field of [directionInput, quantityInput, document.getElementById('adjustment_date')]) {
-                field?.addEventListener('input', () => document.getElementById('increaseReview')?.remove());
+                field?.addEventListener('input', () => document.getElementById('adjustmentReview')?.remove());
             }
             updateAdjustmentHelp(@js(old('reason', '')));
         })();

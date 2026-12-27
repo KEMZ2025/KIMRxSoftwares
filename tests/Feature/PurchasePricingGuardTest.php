@@ -12,6 +12,54 @@ class PurchasePricingGuardTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_inventory_submission_blocks_replays_and_reviews_separate_duplicate_invoices(): void
+    {
+        [$user, $clientId, $branchId] = $this->createUserContext();
+        $this->actingAs($user);
+        $token = fn () => (string) \Illuminate\Support\Str::uuid();
+        $data = [
+            'supplier_id' => $this->createSupplier($clientId, 'Repeat Supplier'),
+            'invoice_number' => 'INV-DOUBLE', 'purchase_date' => today()->toDateString(),
+            'payment_type' => 'cash', 'amount_paid' => 50,
+            'product_id' => [$this->createProduct($clientId, $branchId, 'Test Medicine', 10, 15, 12)],
+            'batch_number' => ['B-1'], 'expiry_date' => [today()->addYear()->toDateString()],
+            'ordered_quantity' => [5], 'received_now_quantity' => [1],
+            'unit_cost' => [10], 'retail_price' => [15], 'wholesale_price' => [12],
+        ];
+        $url = route('purchases.store');
+        $this->post($url, $data)->assertSessionHasErrors('submission_token');
+        $data['submission_token'] = $token();
+        $this->post($url, $data)->assertRedirect(route('purchases.index'));
+        $this->post($url, $data)->assertSessionHasErrors('submission_token');
+        $purchase = Purchase::sole();
+        $this->assertDatabaseCount('supplier_payments', 1);
+        $this->assertDatabaseCount('stock_movements', 1);
+        $this->assertDatabaseCount('product_batches', 1);
+
+        $data['submission_token'] = $token();
+        $data['invoice_number'] = 'inv-double';
+        $this->post($url, $data)->assertSessionHasErrors('invoice_number')->assertSessionHas('invoice_review');
+        $this->assertDatabaseCount('inventory_submissions', 1);
+        $this->assertDatabaseCount('supplier_payments', 1);
+        $data['confirm_existing_invoice'] = session('invoice_review');
+        $this->get(route('purchases.create'))->assertOk()->assertSee('separate purchase');
+        $this->post($url, $data)->assertRedirect(route('purchases.index'));
+        $this->assertDatabaseCount('purchases', 2);
+
+        $this->get(route('purchases.receive', $purchase))->assertOk()->assertSee('previous_received[]', false);
+        $receive = route('purchases.storeReceive', $purchase);
+        $item = $purchase->items()->sole();
+        $receipt = ['submission_token' => $token(), 'receipt_item' => [$item->id],
+            'previous_received' => [1], 'received_quantity' => [1]];
+        $this->post($receive, $receipt)->assertRedirect(route('purchases.show', $purchase));
+        $this->post($receive, $receipt)->assertSessionHasErrors('submission_token');
+        $receipt['submission_token'] = $token();
+        $this->post($receive, $receipt)->assertSessionHasErrors('received_quantity');
+        $this->assertEquals(2, $item->fresh()->received_quantity);
+        $this->assertDatabaseCount('stock_movements', 3);
+        $this->assertDatabaseCount('inventory_submissions', 3);
+    }
+
     public function test_purchase_store_rejects_wholesale_price_below_unit_cost(): void
     {
         [$user, $clientId, $branchId] = $this->createUserContext();
@@ -21,6 +69,7 @@ class PurchasePricingGuardTest extends TestCase
         $response = $this->from(route('purchases.create'))
             ->actingAs($user)
             ->post(route('purchases.store'), [
+                'submission_token' => (string) \Illuminate\Support\Str::uuid(),
                 'invoice_number' => 'INV-GUARD-001',
                 'supplier_id' => $supplierId,
                 'purchase_date' => '2026-04-19',
@@ -53,6 +102,7 @@ class PurchasePricingGuardTest extends TestCase
         $productId = $this->createProduct($clientId, $branchId, 'Amoxicillin Syrup', 8, 10, 9);
 
         $response = $this->actingAs($user)->post(route('purchases.store'), [
+            'submission_token' => (string) \Illuminate\Support\Str::uuid(),
             'invoice_number' => 'INV-GUARD-002',
             'supplier_id' => $supplierId,
             'purchase_date' => '2026-04-19',
@@ -98,6 +148,7 @@ class PurchasePricingGuardTest extends TestCase
         $productId = $this->createProduct($clientId, $branchId, 'Cefuroxime Tabs', 8, 10, 9);
 
         $response = $this->actingAs($user)->post(route('purchases.store'), [
+            'submission_token' => (string) \Illuminate\Support\Str::uuid(),
             'invoice_number' => 'INV-GUARD-LINE-001',
             'supplier_id' => $supplierId,
             'purchase_date' => '2026-04-19',
@@ -138,6 +189,7 @@ class PurchasePricingGuardTest extends TestCase
         $productId = $this->createProduct($clientId, $branchId, 'Free Sample Drug', 420, 700, 600);
 
         $response = $this->actingAs($user)->post(route('purchases.store'), [
+            'submission_token' => (string) \Illuminate\Support\Str::uuid(),
             'invoice_number' => 'INV-FREE-001',
             'supplier_id' => $supplierId,
             'purchase_date' => '2026-04-19',
@@ -191,6 +243,7 @@ class PurchasePricingGuardTest extends TestCase
         $response = $this->from(route('purchases.create'))
             ->actingAs($user)
             ->post(route('purchases.store'), [
+                'submission_token' => (string) \Illuminate\Support\Str::uuid(),
                 'invoice_number' => 'INV-PRESERVE-001',
                 'supplier_id' => $supplierId,
                 'purchase_date' => '2026-04-19',
@@ -229,6 +282,7 @@ class PurchasePricingGuardTest extends TestCase
         $response = $this->from(route('purchases.create'))
             ->actingAs($user)
             ->post(route('purchases.store'), [
+                'submission_token' => (string) \Illuminate\Support\Str::uuid(),
                 'invoice_number' => 'INV-GUARD-EXPIRED-001',
                 'supplier_id' => $supplierId,
                 'purchase_date' => '2026-04-19',
@@ -263,6 +317,7 @@ class PurchasePricingGuardTest extends TestCase
         $response = $this->from(route('purchases.create'))
             ->actingAs($user)
             ->post(route('purchases.store'), [
+                'submission_token' => (string) \Illuminate\Support\Str::uuid(),
                 'invoice_number' => 'INV-GUARD-EXP-REQ-001',
                 'supplier_id' => $supplierId,
                 'purchase_date' => '2026-04-19',
@@ -298,6 +353,7 @@ class PurchasePricingGuardTest extends TestCase
         $response = $this->from(route('purchases.add-items', $purchase))
             ->actingAs($user)
             ->post(route('purchases.storeAddedItems', $purchase), [
+                'submission_token' => (string) \Illuminate\Support\Str::uuid(),
                 'product_id' => [$productId],
                 'batch_number' => ['BATCH-GUARD-003'],
                 'expiry_date' => ['2027-03-01'],
@@ -327,6 +383,7 @@ class PurchasePricingGuardTest extends TestCase
         $response = $this->from(route('purchases.add-items', $purchase))
             ->actingAs($user)
             ->post(route('purchases.storeAddedItems', $purchase), [
+                'submission_token' => (string) \Illuminate\Support\Str::uuid(),
                 'product_id' => [$productId],
                 'batch_number' => ['BATCH-GUARD-EXPIRED-ADD'],
                 'expiry_date' => ['2026-04-18'],
@@ -356,6 +413,7 @@ class PurchasePricingGuardTest extends TestCase
         $response = $this->from(route('purchases.add-items', $purchase))
             ->actingAs($user)
             ->post(route('purchases.storeAddedItems', $purchase), [
+                'submission_token' => (string) \Illuminate\Support\Str::uuid(),
                 'product_id' => [$productId],
                 'batch_number' => ['BATCH-GUARD-EXP-REQ-ADD'],
                 'expiry_date' => [''],
@@ -384,6 +442,7 @@ class PurchasePricingGuardTest extends TestCase
 
         $response = $this->actingAs($user)
             ->post(route('purchases.storeAddedItems', $purchase), [
+                'submission_token' => (string) \Illuminate\Support\Str::uuid(),
                 'product_id' => [$productId],
                 'batch_number' => ['BATCH-GUARD-LINE-ADD'],
                 'expiry_date' => ['2027-03-01'],
@@ -435,6 +494,7 @@ class PurchasePricingGuardTest extends TestCase
         $response = $this->from(route('purchases.add-items', $purchase))
             ->actingAs($user)
             ->post(route('purchases.storeAddedItems', $purchase), [
+                'submission_token' => (string) \Illuminate\Support\Str::uuid(),
                 'product_id' => [$productId],
                 'batch_number' => [' duplicate-001 '],
                 'expiry_date' => ['2027-03-01'],

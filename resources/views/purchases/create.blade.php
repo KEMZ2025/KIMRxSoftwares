@@ -270,6 +270,13 @@
 
             <form method="POST" action="{{ route('purchases.store') }}" id="purchase-form" autocomplete="off">
                 @csrf
+                @include('partials.inventory-submission')
+                @if(session('invoice_review'))
+                    <label>
+                        <input type="checkbox" style="width:auto" name="confirm_existing_invoice" value="{{ session('invoice_review') }}">
+                        I checked the existing invoice and this is a separate purchase.
+                    </label>
+                @endif
 
                 <div class="form-row">
                     <div class="form-group">

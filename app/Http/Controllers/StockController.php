@@ -7,6 +7,7 @@ use App\Models\ProductBatch;
 use App\Models\StockAdjustment;
 use App\Models\StockMovement;
 use App\Support\AuditTrail;
+use App\Support\InventorySubmission;
 use App\Support\BatchReservationService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
@@ -224,6 +225,7 @@ class StockController extends Controller
         DB::beginTransaction();
 
         try {
+            InventorySubmission::claim($request, 'adjustment');
             if ($creatingBatch) {
                 $product = Product::query()
                     ->where('client_id', $user->client_id)
@@ -266,25 +268,27 @@ class StockController extends Controller
             $direction = $validated['direction'];
             $freeStockBefore = $this->batchFreeStock($batch);
 
-            if (!$creatingBatch && $direction === 'increase') {
+            if (!$creatingBatch) {
                 $day = $request->date('adjustment_date')->toDateString();
                 $scope = ['client_id' => $user->client_id, 'branch_id' => $user->branch_id, 'product_batch_id' => $batch->id];
-                $receipt = StockMovement::where($scope)->where('movement_type', 'purchase_in')
-                    ->whereDate('created_at', $day)->where('quantity_in', $quantity)->max('id');
-                $prior = StockAdjustment::where($scope)->where('direction', 'increase')
+                $receipt = $direction === 'increase'
+                    ? StockMovement::where($scope)->where('movement_type', 'purchase_in')
+                        ->whereDate('created_at', $day)->where('quantity_in', $quantity)->max('id')
+                    : null;
+                $prior = StockAdjustment::where($scope)->where('direction', $direction)
                     ->whereDate('adjustment_date', $day)->where('quantity', $quantity)->max('id');
 
                 if ($receipt || $prior) {
                     // Bind confirmation to the reviewed entries so resubmitting a confirmed form warns again.
-                    $review = hash_hmac('sha256', json_encode([$user->id, $scope, $day, $quantity, $receipt, $prior]), config('app.key'));
-                    if ($request->input('confirm_increase') !== $review) {
-                        $source = $receipt && $prior ? 'a receipt and a stock increase' : ($receipt ? 'a purchase receipt' : 'a stock increase');
+                    $review = hash_hmac('sha256', json_encode([$user->id, $scope, $direction, $day, $quantity, $receipt, $prior]), config('app.key'));
+                    if ($request->input('confirm_adjustment') !== $review) {
+                        $source = $receipt && $prior ? 'a receipt and a stock increase' : ($receipt ? 'a purchase receipt' : "a stock $direction");
                         DB::rollBack();
 
                         return redirect()->route('stock.adjust.create', $batch->id)
-                            ->withInput($request->except('confirm_increase'))
-                            ->with('increase_review', $review)
-                            ->withErrors(['quantity' => "Possible duplicate: this batch already has $source for $quantity units on $day. Nothing was added."]);
+                            ->withInput($request->except('confirm_adjustment'))
+                            ->with('adjustment_review', $review)
+                            ->withErrors(['quantity' => "Possible duplicate: this batch already has $source for $quantity units on $day. No stock was changed."]);
                     }
                 }
             }

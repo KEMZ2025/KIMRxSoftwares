@@ -71,6 +71,7 @@
 
             <form method="POST" action="{{ route('purchases.storeReceive', $purchase->id) }}">
                 @csrf
+                @include('partials.inventory-submission')
 
                 <div class="table-wrap">
                     <table>
@@ -97,6 +98,8 @@
                                     <td>{{ number_format((float) $item->received_quantity, 2) }}</td>
                                     <td>{{ number_format((float) $item->remaining_quantity, 2) }}</td>
                                     <td>
+                                        <input type="hidden" name="receipt_item[]" value="{{ $item->id }}">
+                                        <input type="hidden" name="previous_received[]" value="{{ $item->received_quantity }}">
                                         <input
                                             type="number"
                                             step="0.01"

@@ -17,6 +17,7 @@ use App\Models\SupplierPayment;
 use App\Models\Unit;
 use App\Support\BatchReservationService;
 use App\Support\AuditTrail;
+use App\Support\InventorySubmission;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -196,18 +197,32 @@ class PurchaseController extends Controller
         $user = Auth::user();
         $this->ensurePurchaseAccess($purchase, $user);
 
-        $purchase->load('items');
-
         $validated = $request->validate([
             'received_quantity' => ['required', 'array'],
             'received_quantity.*' => ['nullable', 'numeric', 'min:0'],
+            'receipt_item' => ['required', 'array'],
+            'receipt_item.*' => ['required', 'integer', 'distinct'],
+            'previous_received' => ['required', 'array'],
+            'previous_received.*' => ['required', 'numeric'],
         ]);
 
         DB::beginTransaction();
 
         try {
-            foreach ($purchase->items as $index => $item) {
-                $receivedNow = (float) ($validated['received_quantity'][$index] ?? 0);
+            InventorySubmission::claim($request, 'receive');
+            $purchase = Purchase::query()->where('is_active', true)->operational()
+                ->lockForUpdate()->findOrFail($purchase->id);
+            $this->ensurePurchaseAccess($purchase, $user);
+            $items = $purchase->items()->lockForUpdate()->get()->keyBy('id');
+            foreach ($validated['received_quantity'] as $index => $value) {
+                $item = $items->get($validated['receipt_item'][$index] ?? null);
+                if (!$item || !isset($validated['previous_received'][$index])
+                    || (float) $item->received_quantity !== (float) $validated['previous_received'][$index]) {
+                    throw ValidationException::withMessages([
+                        'received_quantity' => 'This purchase changed. Review the latest quantities before receiving stock.',
+                    ]);
+                }
+                $receivedNow = (float) $value;
 
                 if ($receivedNow <= 0) {
                     continue;
@@ -751,7 +766,9 @@ class PurchaseController extends Controller
         DB::beginTransaction();
 
         try {
-            $purchase = Purchase::query()->lockForUpdate()->findOrFail($purchase->id);
+            InventorySubmission::claim($request, 'add_items');
+            $purchase = Purchase::query()->where('is_active', true)->operational()
+                ->lockForUpdate()->findOrFail($purchase->id);
             $this->ensurePurchaseAccess($purchase, $user);
             $this->ensureAddedPurchaseLinesAreUnique($purchase, $validated);
 
@@ -980,6 +997,28 @@ class PurchaseController extends Controller
         DB::beginTransaction();
 
         try {
+            InventorySubmission::claim($request, 'purchase');
+            // Serialize separate tabs for this supplier even when the invoice does not exist yet.
+            $supplier = Supplier::where('client_id', $user->client_id)
+                ->lockForUpdate()->findOrFail($validated['supplier_id']);
+            $existing = Purchase::query()->operational()->where('is_active', true)
+                ->where('client_id', $user->client_id)->where('branch_id', $user->branch_id)
+                ->where('supplier_id', $supplier->id)
+                ->whereRaw('LOWER(TRIM(invoice_number)) = LOWER(?)', [trim($validated['invoice_number'])])
+                ->latest('id')->lockForUpdate()->first();
+            if ($existing) {
+                $review = hash_hmac('sha256', json_encode([$user->id, $existing->id, $supplier->id, $validated['invoice_number']]), config('app.key'));
+                if ($request->input('confirm_existing_invoice') !== $review) {
+                    DB::rollBack();
+                    $date = $existing->purchase_date->format('d M Y');
+                    $total = number_format($existing->total_amount, 2);
+
+                    return redirect()->route('purchases.create')->withInput($request->except('confirm_existing_invoice'))
+                        ->with('invoice_review', $review)
+                        ->withErrors(['invoice_number' => "Invoice {$existing->invoice_number} already exists for {$supplier->name} ($date, UGX $total). Nothing saved. Use Add Items for the same purchase."]);
+                }
+            }
+
             $subtotal = 0;
             $anyRemaining = false;
             $anyReceived = false;

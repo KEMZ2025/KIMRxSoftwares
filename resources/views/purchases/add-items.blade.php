@@ -261,6 +261,7 @@
 
             <form method="POST" action="{{ route('purchases.storeAddedItems', $purchase->id) }}" id="add-items-form">
                 @csrf
+                @include('partials.inventory-submission')
 
                 <div class="section-heading-row">
                     <h3>Purchase Items</h3>
