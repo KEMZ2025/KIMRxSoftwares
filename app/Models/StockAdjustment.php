@@ -14,6 +14,7 @@ class StockAdjustment extends Model
         'purchase_id',
         'direction',
         'reason',
+        'donation_unit_cost',
         'quantity',
         'quantity_received_before',
         'quantity_received_after',
@@ -27,6 +28,7 @@ class StockAdjustment extends Model
     ];
 
     protected $casts = [
+        'donation_unit_cost' => 'decimal:2',
         'quantity' => 'decimal:2',
         'quantity_received_before' => 'decimal:2',
         'quantity_received_after' => 'decimal:2',
@@ -64,6 +66,6 @@ class StockAdjustment extends Model
 
     public function getReasonLabelAttribute(): string
     {
-        return ucwords(str_replace('_', ' ', (string) $this->reason));
+        return $this->reason === 'donation' ? 'Donations' : ucwords(str_replace('_', ' ', (string) $this->reason));
     }
 }

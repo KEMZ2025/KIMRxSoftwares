@@ -244,6 +244,12 @@ class ChartOfAccounts
                 'normal_balance' => 'debit',
             ],
             [
+                'code' => '52050',
+                'name' => 'Stock Donations',
+                'category' => 'expenditure',
+                'normal_balance' => 'debit',
+            ],
+            [
                 'code' => '50100',
                 'name' => 'Rent & Utilities Expense',
                 'category' => 'expenditure',
@@ -361,6 +367,7 @@ class ChartOfAccounts
             'expired' => '52010',
             'theft_loss' => '52020',
             'sample_use' => '52040',
+            'donation' => '52050',
             default => '52030',
         };
     }
@@ -504,7 +511,7 @@ class ChartOfAccounts
                 'key' => 'stock_losses',
                 'label' => 'Stock Losses & Write-Offs',
                 'type' => 'expense',
-                'codes' => ['52000', '52010', '52020', '52030', '52040'],
+                'codes' => ['52000', '52010', '52020', '52030', '52040', '52050'],
             ],
         ];
     }

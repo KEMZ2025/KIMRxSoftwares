@@ -180,6 +180,9 @@ class StockController extends Controller
             ? ['increase' => self::directionOptions()['increase']]
             : self::directionOptions();
         $reasonOptions = $creatingBatch ? self::newBatchReasonOptions() : self::reasonOptions();
+        if ($request->input('direction') !== 'decrease') {
+            unset($reasonOptions['donation']);
+        }
         $rules = [
             'direction' => ['required', Rule::in(array_keys($directionOptions))],
             'reason' => ['required', Rule::in(array_keys($reasonOptions))],
@@ -293,6 +296,9 @@ class StockController extends Controller
                 'purchase_id' => $batch->purchaseItem?->purchase_id,
                 'direction' => $direction,
                 'reason' => $validated['reason'],
+                'donation_unit_cost' => $validated['reason'] === 'donation'
+                    ? ((float) $batch->purchase_price > 0 ? $batch->purchase_price : ($batch->purchaseItem?->unit_cost ?? 0))
+                    : null,
                 'quantity' => $quantity,
                 'quantity_received_before' => $receivedBefore,
                 'quantity_received_after' => (float) $batch->quantity_received,
@@ -384,6 +390,7 @@ class StockController extends Controller
             'expired' => 'Expired',
             'theft_loss' => 'Theft / Loss',
             'sample_use' => 'Sample / Internal Use',
+            'donation' => 'Donations',
             'other' => 'Other',
         ];
     }

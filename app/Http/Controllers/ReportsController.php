@@ -35,8 +35,14 @@ class ReportsController extends Controller
         'expired',
         'theft_loss',
         'sample_use',
+        'donation',
         'other',
     ];
+
+    // Preserve the original cost of donated stock even if the batch is repriced.
+    private const ADJUSTMENT_VALUE_SQL = 'SUM(CASE WHEN stock_adjustments.donation_unit_cost IS NOT NULL
+        THEN ROUND(stock_adjustments.quantity * stock_adjustments.donation_unit_cost, 2)
+        ELSE stock_adjustments.quantity * COALESCE(product_batches.purchase_price, 0) END) as total_value';
 
     public function index(Request $request)
     {
@@ -45,7 +51,7 @@ class ReportsController extends Controller
 
     public function print(Request $request)
     {
-        $data = $this->reportViewData($request, $this->reportSection($request) === 'profit_detail');
+        $data = $this->reportViewData($request, $this->reportSection($request) === 'profit_detail', $this->reportSection($request) === 'adjustments');
         $data['branding'] = DocumentBranding::forUser($request->user());
         $data['autoPrint'] = $request->boolean('autoprint', true);
 
@@ -57,7 +63,8 @@ class ReportsController extends Controller
         $section = $this->downloadSection($request);
         $data = $this->reportViewData(
             $request,
-            $section === 'profit_detail' || $this->reportSection($request) === 'profit_detail'
+            $section === 'profit_detail' || $this->reportSection($request) === 'profit_detail',
+            $section === 'adjustments' || $this->reportSection($request) === 'adjustments'
         );
 
         if ($this->downloadFormat($request) === 'pdf') {
@@ -715,6 +722,8 @@ class ReportsController extends Controller
             ];
         }
 
+        $rows[] = ['Stock Donations (at cost)', '', '', '', '', '', '', '', '', $data['donationLoss'], '', ''];
+
         return $rows;
     }
 
@@ -903,7 +912,7 @@ class ReportsController extends Controller
 
         return $rows->values()->all();
     }
-    private function reportViewData(Request $request, bool $includeAllProfitDetailRows = false): array
+    private function reportViewData(Request $request, bool $includeAllProfitDetailRows = false, bool $includeAllAdjustments = false): array
     {
         $user = Auth::user();
         $branch = $user->branch?->loadMissing('client');
@@ -1237,7 +1246,7 @@ class ReportsController extends Controller
         $damagedGoodsLoss = (float) ($lossBreakdown['damaged'] ?? 0);
         $expiredGoodsLoss = (float) ($lossBreakdown['expired'] ?? 0);
         $otherStockLoss = collect($lossBreakdown)
-            ->except(['damaged', 'expired'])
+            ->except(['damaged', 'expired', 'donation'])
             ->sum();
         $totalStockLoss = collect($lossBreakdown)->sum();
         $netResultAfterStockLoss = $grossProfit - $totalStockLoss;
@@ -1344,6 +1353,7 @@ class ReportsController extends Controller
             ['label' => 'Gross Profit', 'amount' => $grossProfit, 'tone' => $grossProfit >= 0 ? 'positive' : 'negative', 'strong' => true],
             ['label' => 'Damaged Goods Loss', 'amount' => $damagedGoodsLoss * -1, 'tone' => 'negative'],
             ['label' => 'Expired Goods Loss', 'amount' => $expiredGoodsLoss * -1, 'tone' => 'negative'],
+            ['label' => 'Stock Donations (at cost)', 'amount' => -(float) ($lossBreakdown['donation'] ?? 0), 'tone' => 'negative'],
             ['label' => 'Other Stock Losses', 'amount' => $otherStockLoss * -1, 'tone' => 'negative'],
             ['label' => 'Net Result After Stock Losses', 'amount' => $netResultAfterStockLoss, 'tone' => $netResultAfterStockLoss >= 0 ? 'positive' : 'negative', 'strong' => true],
             ['label' => 'Operating Expenses', 'amount' => $operatingExpensesTotal * -1, 'tone' => 'negative'],
@@ -1775,10 +1785,10 @@ class ReportsController extends Controller
             ->with(['product:id,name,strength', 'batch:id,batch_number,purchase_price', 'adjustedByUser:id,name'])
             ->orderByDesc('adjustment_date')
             ->orderByDesc('id')
-            ->limit(15)
+            ->when(!$includeAllAdjustments, fn ($query) => $query->limit(15))
             ->get()
             ->map(function (StockAdjustment $adjustment) {
-                $unitCost = round((float) ($adjustment->batch?->purchase_price ?? 0), 2);
+                $unitCost = round((float) ($adjustment->donation_unit_cost ?? $adjustment->batch?->purchase_price ?? 0), 2);
                 $stockValue = round((float) $adjustment->quantity * $unitCost, 2);
                 $inventoryImpact = $adjustment->direction === 'increase'
                     ? $stockValue
@@ -1804,6 +1814,7 @@ class ReportsController extends Controller
             ->sum('value');
         $adjustmentLossValue = (float) $adjustmentBreakdown
             ->sum('loss_value');
+        $donationLoss = round((float) $adjustmentBreakdown->where('reason_key', 'donation')->sum('loss_value'), 2);
         $netInventoryMovement = $adjustmentIncreaseValue - $adjustmentDecreaseValue;
         $adjustmentCount = (int) (clone $filteredAdjustments)->count();
 
@@ -1983,6 +1994,7 @@ class ReportsController extends Controller
             'profitDetailRows' => $profitDetailRows,
             'profitDetailTotals' => $profitDetailTotals,
             'adjustmentBreakdown' => $adjustmentBreakdown,
+            'donationLoss' => $donationLoss,
             'adjustmentSummaryCards' => $adjustmentSummaryCards,
             'inventoryRiskCards' => $inventoryRiskCards,
             'topPerformer' => $topPerformer,
@@ -2067,7 +2079,7 @@ class ReportsController extends Controller
             ->whereBetween('stock_adjustments.adjustment_date', [$dateFrom->copy()->startOfDay(), $dateTo->copy()->endOfDay()])
             ->select(
                 'stock_adjustments.reason',
-                DB::raw('SUM(stock_adjustments.quantity * COALESCE(product_batches.purchase_price, 0)) as total_value')
+                DB::raw(self::ADJUSTMENT_VALUE_SQL)
             )
             ->groupBy('stock_adjustments.reason')
             ->pluck('total_value', 'stock_adjustments.reason')
@@ -2090,7 +2102,7 @@ class ReportsController extends Controller
                 'stock_adjustments.direction',
                 'stock_adjustments.reason',
                 DB::raw('SUM(stock_adjustments.quantity) as total_quantity'),
-                DB::raw('SUM(stock_adjustments.quantity * COALESCE(product_batches.purchase_price, 0)) as total_value')
+                DB::raw(self::ADJUSTMENT_VALUE_SQL)
             )
             ->groupBy('stock_adjustments.direction', 'stock_adjustments.reason')
             ->orderBy('stock_adjustments.direction')
@@ -2172,6 +2184,7 @@ class ReportsController extends Controller
             'expired' => 'Expired',
             'theft_loss' => 'Theft / Loss',
             'sample_use' => 'Sample / Internal Use',
+            'donation' => 'Donations',
             'other' => 'Other',
         ];
     }
@@ -2194,6 +2207,7 @@ class ReportsController extends Controller
         }
 
         return match ($reason) {
+            'donation' => 'Donated stock reduces inventory and profit at cost. No cash payment.',
             'damaged', 'expired', 'count_loss', 'theft_loss', 'sample_use', 'other'
                 => 'Inventory asset decreases on the books and the same value reduces profit as stock loss.',
             'supplier_return'

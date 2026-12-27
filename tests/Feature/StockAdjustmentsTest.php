@@ -15,6 +15,42 @@ class StockAdjustmentsTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_donations_reduce_stock_and_profit_once_at_the_original_cost(): void
+    {
+        [$user] = $this->createUserContext();
+        app(\App\Support\AccessControlBootstrapper::class)->ensureForUser($user);
+        $batch = $this->createBatchForUser($user);
+        $this->actingAs($user);
+        $route = route('stock.adjust.store', $batch->id);
+        $input = ['reason' => 'donation', 'quantity' => 3, 'adjustment_date' => now()->toDateTimeString()];
+        $this->post($route, ['direction' => 'increase'] + $input)->assertSessionHasErrors('reason');
+        $this->assertDatabaseCount('stock_adjustments', 0);
+        $this->post($route, ['direction' => 'decrease'] + $input)->assertRedirect(route('stock.index'));
+        $this->assertEquals(17, $batch->fresh()->quantity_available);
+        $batch->refresh()->update(['purchase_price' => 120]);
+
+        $ledger = app(\App\Support\Accounting\AccountingLedgerService::class);
+        $this->assertEquals(300, $ledger->profitAndLoss($user, today(), today()->endOfDay())['stockLosses']);
+        $report = $this->get(route('reports.index', ['report' => 'profit_loss']))->assertOk();
+        $lines = collect($report->viewData('profitLossRows'))->pluck('amount', 'label');
+        $this->assertEquals(-300, $lines['Stock Donations (at cost)']);
+        $this->assertEquals(0, $lines['Other Stock Losses']);
+        $this->assertEquals(-300, $lines['Net Profit After Expenses']);
+
+        $entry = \App\Models\StockAdjustment::sole();
+        for ($i = 0; $i < 15; $i++) {
+            $entry->replicate()->save();
+        }
+        $filters = ['report' => 'adjustments', 'adjustment_reason' => 'donation'];
+        $this->get(route('reports.index', $filters))->assertOk()->assertSee('4,800.00');
+        $print = $this->get(route('reports.print', $filters))->assertOk()->assertSee('4,800.00');
+        $this->assertCount(16, $print->viewData('selectedAdjustmentReport'));
+        $csv = $this->get(route('reports.download', $filters))->assertOk()->streamedContent();
+        $this->assertStringContainsString('4800', $csv);
+        $this->get(route('reports.index', ['report' => 'adjustments', 'adjustment_reason' => 'expired']))
+            ->assertViewHas('donationLoss', 0);
+    }
+
     public function test_stock_routes_are_unblocked(): void
     {
         [$user] = $this->createUserContext();

@@ -92,7 +92,7 @@ class AccountingLedgerService
         $salesRevenue = $this->balanceTotal($periodBalances, ['41000', '42000']);
         $costOfSales = $this->balanceTotal($periodBalances, ['51000']);
         $grossMargin = $salesRevenue - $costOfSales;
-        $adjustmentLosses = $this->balanceTotal($periodBalances, ['52000', '52010', '52020', '52030', '52040']);
+        $adjustmentLosses = $this->balanceTotal($periodBalances, ChartOfAccounts::profitAndLossSections()['stock_losses']['codes']);
         $operatingExpenses = $this->balanceTotal($periodBalances, ChartOfAccounts::operatingExpenseCodes());
         $supplierPayments = round($supplierPayments, 2);
         $customerCollections = round($customerCollections, 2);
@@ -841,7 +841,7 @@ class AccountingLedgerService
                     ? $adjustment->adjustment_date->copy()
                     : Carbon::parse($adjustment->adjustment_date, config('app.timezone'));
 
-                $unitCost = $this->resolveBatchCost($adjustment->batch);
+                $unitCost = $adjustment->donation_unit_cost ?? $this->resolveBatchCost($adjustment->batch);
                 $amount = round($unitCost * (float) $adjustment->quantity, 2);
                 $adjustmentAccount = ChartOfAccounts::stockAdjustmentAccountCode(
                     (string) $adjustment->direction,

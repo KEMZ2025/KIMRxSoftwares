@@ -257,6 +257,13 @@
             }, { passive: false });
 
             function updateAdjustmentHelp() {
+                const donation = document.querySelector('#reason option[value="donation"]');
+                if (donation) {
+                    donation.hidden = donation.disabled = directionInput.value !== 'decrease';
+                    if (donation.disabled && donation.selected) {
+                        document.getElementById('reason').value = '';
+                    }
+                }
                 if (directionInput.value === 'increase') {
                     quantityHint.textContent = 'Enter how much stock you are adding to this batch, not the final available quantity.';
                     helpBox.textContent = 'Increase means add extra stock onto this batch. Enter only the amount being added.';

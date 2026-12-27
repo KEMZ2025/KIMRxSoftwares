@@ -800,6 +800,7 @@
                             <div class="mini-stat"><div class="name">{{ $card['label'] }}</div><div class="amount">{{ $card['kind'] === 'money' ? $formatMoney($card['value']) : $formatCount($card['value']) }}</div></div>
                         @endforeach
                     </div>
+                    <p><strong>Stock Donations (at cost): {{ $formatMoney($donationLoss) }}</strong> (included in Loss Affecting Profit)</p>
                     @if($selectedAdjustmentReport->isEmpty())
                         <div class="empty-state">No stock adjustments matched the current filter in this selected period.</div>
                     @else
