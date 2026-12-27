@@ -266,6 +266,29 @@ class StockController extends Controller
             $direction = $validated['direction'];
             $freeStockBefore = $this->batchFreeStock($batch);
 
+            if (!$creatingBatch && $direction === 'increase') {
+                $day = $request->date('adjustment_date')->toDateString();
+                $scope = ['client_id' => $user->client_id, 'branch_id' => $user->branch_id, 'product_batch_id' => $batch->id];
+                $receipt = StockMovement::where($scope)->where('movement_type', 'purchase_in')
+                    ->whereDate('created_at', $day)->where('quantity_in', $quantity)->max('id');
+                $prior = StockAdjustment::where($scope)->where('direction', 'increase')
+                    ->whereDate('adjustment_date', $day)->where('quantity', $quantity)->max('id');
+
+                if ($receipt || $prior) {
+                    // Bind confirmation to the reviewed entries so resubmitting a confirmed form warns again.
+                    $review = hash_hmac('sha256', json_encode([$user->id, $scope, $day, $quantity, $receipt, $prior]), config('app.key'));
+                    if ($request->input('confirm_increase') !== $review) {
+                        $source = $receipt && $prior ? 'a receipt and a stock increase' : ($receipt ? 'a purchase receipt' : 'a stock increase');
+                        DB::rollBack();
+
+                        return redirect()->route('stock.adjust.create', $batch->id)
+                            ->withInput($request->except('confirm_increase'))
+                            ->with('increase_review', $review)
+                            ->withErrors(['quantity' => "Possible duplicate: this batch already has $source for $quantity units on $day. Nothing was added."]);
+                    }
+                }
+            }
+
             if ($direction === 'decrease' && $quantity > $freeStockBefore + 0.0001) {
                 throw ValidationException::withMessages([
                     'quantity' => 'Decrease quantity cannot be greater than the free stock on this batch. Reserved stock is protected.',

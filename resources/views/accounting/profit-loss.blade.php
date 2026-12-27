@@ -109,10 +109,6 @@
                     <div class="amount">{{ number_format((float) $statement['salesRevenue'], 2) }}</div>
                 </div>
                 <div class="mini-stat">
-                    <div class="name">Other Income</div>
-                    <div class="amount">{{ number_format((float) $statement['otherIncome'], 2) }}</div>
-                </div>
-                <div class="mini-stat">
                     <div class="name">Cost Of Sales</div>
                     <div class="amount">{{ number_format((float) $statement['costOfSales'], 2) }}</div>
                 </div>
@@ -131,6 +127,14 @@
                 <div class="mini-stat">
                     <div class="name">Stock Losses</div>
                     <div class="amount">{{ number_format((float) $statement['stockLosses'], 2) }}</div>
+                </div>
+                <div class="mini-stat">
+                    <div class="name">Profit Before Inventory Gains</div>
+                    <div class="amount">{{ number_format($statement['beforeInventoryGains'], 2) }}</div>
+                </div>
+                <div class="mini-stat">
+                    <div class="name">Inventory Adjustment Gains</div>
+                    <div class="amount">{{ number_format($statement['inventoryGains'], 2) }}</div>
                 </div>
                 <div class="mini-stat">
                     <div class="name">Net Profit / Loss</div>

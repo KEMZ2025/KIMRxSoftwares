@@ -184,6 +184,12 @@
                 </div>
 
                 <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:16px;">
+                    @if(session('increase_review'))
+                        <label id="increaseReview">
+                            <input type="checkbox" name="confirm_increase" value="{{ session('increase_review') }}">
+                            I verified this is an additional stock increase.
+                        </label>
+                    @endif
                     <button type="submit" class="btn btn-save">Save Adjustment</button>
                     <a href="{{ route('stock.index') }}" class="btn btn-back">Back to Stock</a>
                 </div>
@@ -278,6 +284,9 @@
             }
 
             directionInput.addEventListener('change', () => updateAdjustmentHelp());
+            for (const field of [directionInput, quantityInput, document.getElementById('adjustment_date')]) {
+                field?.addEventListener('input', () => document.getElementById('increaseReview')?.remove());
+            }
             updateAdjustmentHelp(@js(old('reason', '')));
         })();
     </script>

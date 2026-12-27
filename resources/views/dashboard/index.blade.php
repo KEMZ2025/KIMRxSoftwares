@@ -739,6 +739,29 @@
                 </div>
             </section>
 
+            @if(!empty($costWarnings))
+                <details class="panel" style="padding:12px 18px;border-left:4px solid #da8b16">
+                    <summary style="cursor:pointer;font-weight:600">
+                        Missing or zero purchase cost: {{ $costWarnings['batches'] }} stocked batches now,
+                        {{ $costWarnings['lines'] }} sale lines in this period
+                    </summary>
+                    <div style="overflow:auto;max-height:260px;margin-top:10px">
+                        <table style="width:100%;text-align:left">
+                            <thead><tr><th>Product</th><th>Batch</th><th>Stock now</th><th>Sale lines ({{ $rangeLabel }})</th></tr></thead>
+                            <tbody>
+                            @foreach($costWarnings['rows'] as $issue)
+                                <tr>
+                                    <td>{{ $issue->name ?? 'Product #'.$issue->product_id }}</td>
+                                    <td>{{ $issue->batch_number ?? $issue->batch_id ?? 'N/A' }}</td>
+                                    <td>{{ $issue->qty > 0 ? $issue->qty : '-' }}</td>
+                                    <td>{{ $issue->sale_lines ?: '-' }}</td>
+                                </tr>
+                            @endforeach
+                            </tbody>
+                        </table>
+                    </div>
+                </details>
+            @endif
             <section class="overview-grid">
                 <article class="summary-panel panel">
                     <div class="summary-head">

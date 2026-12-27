@@ -2,7 +2,7 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\AccountingExpense;
+use App\Support\Accounting\AccountingLedgerService;
 use App\Models\Branch;
 use App\Models\Customer;
 use App\Models\Payment;
@@ -1208,7 +1208,6 @@ class ReportsController extends Controller
                 ];
             })
             ->values();
-        $netSales = (float) (clone $selectedSales)->sum('total_amount');
         $salesDiscounts = (float) (clone $selectedSales)->sum('discount_amount');
         $salesCount = (int) (clone $selectedSales)->count();
         $purchaseValue = (float) (clone $selectedPurchases)->sum('total_amount');
@@ -1219,39 +1218,7 @@ class ReportsController extends Controller
         $moneyByMethod = $receiptSummary['byMethod'];
         $totalMoneyReceived = $receiptSummary['total'];
 
-        $costOfGoodsSold = (float) SaleItem::query()
-            ->join('sales', 'sales.id', '=', 'sale_items.sale_id')
-            ->where('sales.client_id', $clientId)
-            ->where('sales.branch_id', $branchId)
-            ->where('sales.is_active', true)
-            ->where('sales.status', 'approved')
-            ->where(function ($query) {
-                $query->whereNull('sales.source')
-                    ->orWhere('sales.source', Sale::SOURCE_LIVE);
-            })
-            ->whereBetween('sales.sale_date', [$dateFrom->copy()->startOfDay(), $dateTo->copy()->endOfDay()])
-            ->selectRaw('COALESCE(SUM(sale_items.quantity * sale_items.purchase_price), 0) as total_cost')
-            ->value('total_cost');
-
-        $operatingExpensesTotal = (float) AccountingExpense::query()
-            ->where('client_id', $clientId)
-            ->where('branch_id', $branchId)
-            ->where('is_active', true)
-            ->whereBetween('expense_date', [$dateFrom->copy()->startOfDay(), $dateTo->copy()->endOfDay()])
-            ->sum('amount');
-
-        $grossProfit = $netSales - $costOfGoodsSold;
-        $lossBreakdown = $this->stockLossBreakdown($clientId, $branchId, $dateFrom, $dateTo);
         $adjustmentBreakdown = $this->adjustmentBreakdown($clientId, $branchId, $dateFrom, $dateTo, $adjustmentDirection, $adjustmentReason);
-        $damagedGoodsLoss = (float) ($lossBreakdown['damaged'] ?? 0);
-        $expiredGoodsLoss = (float) ($lossBreakdown['expired'] ?? 0);
-        $otherStockLoss = collect($lossBreakdown)
-            ->except(['damaged', 'expired', 'donation'])
-            ->sum();
-        $totalStockLoss = collect($lossBreakdown)->sum();
-        $netResultAfterStockLoss = $grossProfit - $totalStockLoss;
-        $netProfitAfterExpenses = $netResultAfterStockLoss - $operatingExpensesTotal;
-        $netProfitMargin = $netSales > 0 ? round(($netProfitAfterExpenses / $netSales) * 100, 1) : 0.0;
         $openReceivables = (float) (clone $salesBase)->sum('balance_due');
         $openPayables = (float) (clone $purchasesBase)->sum('balance_due');
 
@@ -1304,14 +1271,6 @@ class ReportsController extends Controller
             })
             ->values();
 
-        $overallNetProfitCard = [
-            'label' => 'Overall Net Profit',
-            'value' => round($netProfitAfterExpenses, 2),
-            'margin' => $netProfitMargin,
-            'expenses' => round($operatingExpensesTotal, 2),
-            'stock_loss' => round($totalStockLoss, 2),
-            'tone' => $netProfitAfterExpenses >= 0 ? 'emerald' : 'rose',
-        ];
 
         $cancelledSales = Sale::query()
             ->where('client_id', $clientId)
@@ -1323,42 +1282,74 @@ class ReportsController extends Controller
         $cancelledSalesCount = (int) (clone $cancelledSales)->count();
         $cancelledSalesValue = (float) (clone $cancelledSales)->sum('total_amount');
 
-        $headlineCards = [
-            ['label' => 'Net Sales', 'value' => $netSales, 'kind' => 'money', 'tone' => 'emerald'],
-            ['label' => 'Gross Profit', 'value' => $grossProfit, 'kind' => 'money', 'tone' => $grossProfit >= 0 ? 'teal' : 'rose'],
-            [
-                'label' => 'Net Profit After Expenses',
-                'value' => $netProfitAfterExpenses,
-                'kind' => 'money',
-                'meta' => ['label' => 'Operating expenses', 'value' => $operatingExpensesTotal, 'kind' => 'money'],
-                'tone' => $netProfitAfterExpenses >= 0 ? 'emerald' : 'rose',
-            ],
-            ['label' => 'Stock Loss Posted', 'value' => $totalStockLoss, 'kind' => 'money', 'tone' => 'rose'],
-            ['label' => 'Money Received', 'value' => $totalMoneyReceived, 'kind' => 'money', 'tone' => 'blue'],
-            ['label' => 'Supplier Paid', 'value' => $supplierPaymentsTotal, 'kind' => 'money', 'tone' => 'amber'],
-            ['label' => 'Open Receivables', 'value' => $openReceivables, 'kind' => 'money', 'tone' => 'violet'],
-            ['label' => 'Open Payables', 'value' => $openPayables, 'kind' => 'money', 'tone' => 'slate'],
-            [
-                'label' => 'Cancelled Sales',
-                'value' => $cancelledSalesCount,
-                'kind' => 'count',
-                'meta' => ['label' => 'Cancelled value', 'value' => $cancelledSalesValue, 'kind' => 'money'],
-                'tone' => 'rose',
-            ],
-        ];
+        $overallNetProfitCard = $headlineCards = $profitLossRows = [];
+        // Avoid streaming the journal for unrelated reports like expiry and purchase lists.
+        if (in_array($activeReport, ['overview', 'profit_loss'], true)
+            || in_array($this->downloadSection($request), ['overview', 'profit_loss', 'full'], true)) {
+            $statement = app(AccountingLedgerService::class)->profitAndLoss($user, $dateFrom, $dateTo);
+            $netSales = $statement['salesRevenue'];
+            $grossProfit = $statement['grossProfit'];
+            $costOfGoodsSold = $statement['costOfSales'];
+            $operatingExpensesTotal = $statement['operatingExpenses'];
+            $totalStockLoss = $statement['stockLosses'];
+            $damagedGoodsLoss = $statement['damagedLoss'];
+            $expiredGoodsLoss = $statement['expiredLoss'];
+            $otherStockLoss = round($totalStockLoss - $damagedGoodsLoss - $expiredGoodsLoss - $statement['donationLoss'], 2);
+            $netResultAfterStockLoss = round($grossProfit - $totalStockLoss, 2);
+            $netProfitAfterExpenses = $statement['netProfit'];
+            $netProfitMargin = $netSales > 0 ? round(($netProfitAfterExpenses / $netSales) * 100, 1) : 0.0;
 
-        $profitLossRows = [
-            ['label' => 'Sales Revenue', 'amount' => $netSales, 'tone' => 'positive'],
-            ['label' => 'Cost of Goods Sold', 'amount' => $costOfGoodsSold * -1, 'tone' => 'negative'],
-            ['label' => 'Gross Profit', 'amount' => $grossProfit, 'tone' => $grossProfit >= 0 ? 'positive' : 'negative', 'strong' => true],
-            ['label' => 'Damaged Goods Loss', 'amount' => $damagedGoodsLoss * -1, 'tone' => 'negative'],
-            ['label' => 'Expired Goods Loss', 'amount' => $expiredGoodsLoss * -1, 'tone' => 'negative'],
-            ['label' => 'Stock Donations (at cost)', 'amount' => -(float) ($lossBreakdown['donation'] ?? 0), 'tone' => 'negative'],
-            ['label' => 'Other Stock Losses', 'amount' => $otherStockLoss * -1, 'tone' => 'negative'],
-            ['label' => 'Net Result After Stock Losses', 'amount' => $netResultAfterStockLoss, 'tone' => $netResultAfterStockLoss >= 0 ? 'positive' : 'negative', 'strong' => true],
-            ['label' => 'Operating Expenses', 'amount' => $operatingExpensesTotal * -1, 'tone' => 'negative'],
-            ['label' => 'Net Profit After Expenses', 'amount' => $netProfitAfterExpenses, 'tone' => $netProfitAfterExpenses >= 0 ? 'positive' : 'negative', 'strong' => true],
-        ];
+            $overallNetProfitCard = [
+                'label' => 'Overall Net Profit',
+                'value' => round($netProfitAfterExpenses, 2),
+                'margin' => $netProfitMargin,
+                'expenses' => round($operatingExpensesTotal, 2),
+                'stock_loss' => round($totalStockLoss, 2),
+                'tone' => $netProfitAfterExpenses >= 0 ? 'emerald' : 'rose',
+            ];
+
+            $headlineCards = [
+                ['label' => 'Net Sales', 'value' => $netSales, 'kind' => 'money', 'tone' => 'emerald'],
+                ['label' => 'Gross Profit', 'value' => $grossProfit, 'kind' => 'money', 'tone' => $grossProfit >= 0 ? 'teal' : 'rose'],
+                [
+                    'label' => 'Net Profit After Expenses',
+                    'value' => $netProfitAfterExpenses,
+                    'kind' => 'money',
+                    'meta' => ['label' => 'Operating expenses', 'value' => $operatingExpensesTotal, 'kind' => 'money'],
+                    'tone' => $netProfitAfterExpenses >= 0 ? 'emerald' : 'rose',
+                ],
+                ['label' => 'Profit Before Inventory Gains', 'value' => $statement['beforeInventoryGains'], 'kind' => 'money', 'tone' => $statement['beforeInventoryGains'] >= 0 ? 'emerald' : 'rose'],
+                ['label' => 'Inventory Adjustment Gains', 'value' => $statement['inventoryGains'], 'kind' => 'money', 'tone' => 'teal'],
+                ['label' => 'Stock Loss Posted', 'value' => $totalStockLoss, 'kind' => 'money', 'tone' => 'rose'],
+                ['label' => 'Money Received', 'value' => $totalMoneyReceived, 'kind' => 'money', 'tone' => 'blue'],
+                ['label' => 'Supplier Paid', 'value' => $supplierPaymentsTotal, 'kind' => 'money', 'tone' => 'amber'],
+                ['label' => 'Open Receivables', 'value' => $openReceivables, 'kind' => 'money', 'tone' => 'violet'],
+                ['label' => 'Open Payables', 'value' => $openPayables, 'kind' => 'money', 'tone' => 'slate'],
+                [
+                    'label' => 'Cancelled Sales',
+                    'value' => $cancelledSalesCount,
+                    'kind' => 'count',
+                    'meta' => ['label' => 'Cancelled value', 'value' => $cancelledSalesValue, 'kind' => 'money'],
+                    'tone' => 'rose',
+                ],
+            ];
+
+            $profitLossRows = [
+                ['label' => 'Sales Revenue', 'amount' => $netSales, 'tone' => 'positive'],
+                ['label' => 'Cost of Goods Sold', 'amount' => $costOfGoodsSold * -1, 'tone' => 'negative'],
+                ['label' => 'Gross Profit', 'amount' => $grossProfit, 'tone' => $grossProfit >= 0 ? 'positive' : 'negative', 'strong' => true],
+                ['label' => 'Damaged Goods Loss', 'amount' => $damagedGoodsLoss * -1, 'tone' => 'negative'],
+                ['label' => 'Expired Goods Loss', 'amount' => $expiredGoodsLoss * -1, 'tone' => 'negative'],
+                ['label' => 'Stock Donations (at cost)', 'amount' => -(float) $statement['donationLoss'], 'tone' => 'negative'],
+                ['label' => 'Other Stock Losses', 'amount' => $otherStockLoss * -1, 'tone' => 'negative'],
+                ['label' => 'Net Result After Stock Losses', 'amount' => $netResultAfterStockLoss, 'tone' => $netResultAfterStockLoss >= 0 ? 'positive' : 'negative', 'strong' => true],
+                ['label' => 'Operating Expenses', 'amount' => $operatingExpensesTotal * -1, 'tone' => 'negative'],
+                ['label' => 'Depreciation', 'amount' => -$statement['depreciationExpense'], 'tone' => 'negative'],
+                ['label' => 'Profit Before Inventory Gains', 'amount' => $statement['beforeInventoryGains'], 'tone' => $statement['beforeInventoryGains'] >= 0 ? 'positive' : 'negative', 'strong' => true],
+                ['label' => 'Inventory Adjustment Gains', 'amount' => $statement['inventoryGains'], 'tone' => 'positive'],
+                ['label' => 'Net Profit After Expenses', 'amount' => $netProfitAfterExpenses, 'tone' => $netProfitAfterExpenses >= 0 ? 'positive' : 'negative', 'strong' => true],
+            ];
+        }
 
         $salesSummary = [
             ['label' => 'Approved Invoices', 'value' => $salesCount, 'kind' => 'count'],
@@ -1433,6 +1424,11 @@ class ReportsController extends Controller
             ->limit(8)
             ->get();
 
+        $legacySales = $activeReport === 'sales'
+            ? (clone $selectedSales)->where('payment_method', 'Legacy Unspecified')
+                ->orderByDesc('sale_date')->orderByDesc('id')
+                ->get(['invoice_number', 'receipt_number', 'payment_method', 'total_amount'])
+            : collect();
         $selectedSalesReport = (clone $selectedSales)
             ->with(['customer:id,name', 'servedByUser:id,name', 'items:id,sale_id,quantity,purchase_price,total_amount'])
             ->orderByDesc('sale_date')
@@ -2002,6 +1998,7 @@ class ReportsController extends Controller
             'customerPerformance' => $customerPerformance,
             'customerPerformanceGroups' => $customerPerformanceGroups,
             'selectedSalesReport' => $selectedSalesReport,
+            'legacySales' => $legacySales,
             'selectedPurchaseReport' => $selectedPurchaseReport,
             'purchaseReportTotals' => $purchaseReportTotals,
             'migratedPurchaseReport' => $migratedPurchaseReport,
@@ -2068,24 +2065,6 @@ class ReportsController extends Controller
         };
     }
 
-    private function stockLossBreakdown(int $clientId, int $branchId, Carbon $dateFrom, Carbon $dateTo): array
-    {
-        return StockAdjustment::query()
-            ->leftJoin('product_batches', 'product_batches.id', '=', 'stock_adjustments.product_batch_id')
-            ->where('stock_adjustments.client_id', $clientId)
-            ->where('stock_adjustments.branch_id', $branchId)
-            ->where('stock_adjustments.direction', 'decrease')
-            ->whereIn('stock_adjustments.reason', self::LOSS_REASONS)
-            ->whereBetween('stock_adjustments.adjustment_date', [$dateFrom->copy()->startOfDay(), $dateTo->copy()->endOfDay()])
-            ->select(
-                'stock_adjustments.reason',
-                DB::raw(self::ADJUSTMENT_VALUE_SQL)
-            )
-            ->groupBy('stock_adjustments.reason')
-            ->pluck('total_value', 'stock_adjustments.reason')
-            ->map(fn ($value) => round((float) $value, 2))
-            ->all();
-    }
 
     private function adjustmentBreakdown(int $clientId, int $branchId, Carbon $dateFrom, Carbon $dateTo, string $direction = '', string $reason = '')
     {

@@ -304,6 +304,7 @@ class DashboardController extends Controller
         ];
 
         return view('dashboard.index', [
+            'costWarnings' => $this->costWarnings($user, $dateFrom, $dateTo),
             'user' => $user,
             'clientName' => $clientName,
             'branchName' => $branchName,
@@ -318,6 +319,41 @@ class DashboardController extends Controller
             'topMovingProducts' => $topMovingProducts,
             'recentMoneyIn' => $recentMoneyIn,
         ]);
+    }
+
+    private function costWarnings(User $user, Carbon $from, Carbon $to): array
+    {
+        if (!$user->isSuperAdmin() && !$user->roles->contains(fn ($role) => strtolower(trim($role->name)) === 'admin')) {
+            return [];
+        }
+
+        $stock = ProductBatch::query()
+            ->where('client_id', $user->client_id)->where('branch_id', $user->branch_id)
+            ->where('is_active', true)->where('quantity_available', '>', 0)
+            ->where(fn ($q) => $q->whereNull('purchase_price')->orWhere('purchase_price', '<=', 0))
+            ->selectRaw('product_id, id as batch_id, quantity_available as qty, 0 as sale_lines');
+
+        $sold = SaleItem::query()->join('sales', 'sales.id', '=', 'sale_items.sale_id')
+            ->where('sales.client_id', $user->client_id)->where('sales.branch_id', $user->branch_id)
+            ->where('sales.is_active', true)->where('sales.status', 'approved')
+            ->where(fn ($q) => $q->whereNull('sales.source')->orWhere('sales.source', Sale::SOURCE_LIVE))
+            ->whereBetween('sales.sale_date', [$from->copy()->startOfDay(), $to->copy()->endOfDay()])
+            ->where(fn ($q) => $q->whereNull('sale_items.purchase_price')->orWhere('sale_items.purchase_price', '<=', 0))
+            ->selectRaw('sale_items.product_id, sale_items.product_batch_id as batch_id, 0 as qty, COUNT(*) as sale_lines')
+            ->groupBy('sale_items.product_id', 'sale_items.product_batch_id');
+
+        $rows = DB::query()->fromSub($stock->unionAll($sold), 'issues')
+            ->leftJoin('products as p', fn ($join) => $join->on('p.id', '=', 'issues.product_id')
+                ->where('p.client_id', $user->client_id)->where('p.branch_id', $user->branch_id))
+            ->leftJoin('product_batches as b', fn ($join) => $join->on('b.id', '=', 'issues.batch_id')
+                ->where('b.client_id', $user->client_id)->where('b.branch_id', $user->branch_id))
+            ->selectRaw('issues.*, p.name, b.batch_number')->orderBy('p.name')->get();
+
+        return $rows->isEmpty() ? [] : [
+            'rows' => $rows,
+            'batches' => $rows->where('qty', '>', 0)->count(),
+            'lines' => $rows->sum('sale_lines'),
+        ];
     }
 
     private function usesDispenserDashboard(User $user): bool

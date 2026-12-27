@@ -15,6 +15,70 @@ class StockAdjustmentsTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_matching_receipt_or_increase_needs_fresh_confirmation(): void
+    {
+        [$user] = $this->createUserContext();
+        $batch = $this->createBatchForUser($user);
+        $this->actingAs($user);
+        $route = route('stock.adjust.store', $batch->id);
+        $input = ['direction' => 'increase', 'reason' => 'count_gain', 'quantity' => 10, 'adjustment_date' => now()->format('Y-m-d\TH:i')];
+        \App\Models\StockMovement::create([
+            'client_id' => $user->client_id, 'branch_id' => $user->branch_id,
+            'product_id' => $batch->product_id, 'product_batch_id' => $batch->id,
+            'movement_type' => 'purchase_in', 'reference_type' => 'purchase',
+            'reference_id' => $batch->purchaseItem->purchase_id, 'quantity_in' => 10,
+            'quantity_out' => 0, 'balance_after' => 20, 'created_by' => $user->id,
+        ]);
+        $this->post($route, $input)->assertSessionHasErrors('quantity')->assertSessionHas('increase_review');
+        $this->assertEquals(20, $batch->fresh()->quantity_available);
+        $input['confirm_increase'] = session('increase_review');
+        $this->get(route('stock.adjust.create', $batch))->assertSee('I verified');
+        $this->post($route, $input)->assertRedirect(route('stock.index'));
+        $this->post($route, $input)->assertSessionHasErrors('quantity');
+        $this->assertEquals(30, $batch->fresh()->quantity_available);
+        $this->assertDatabaseCount('stock_adjustments', 1);
+    }
+
+    public function test_profit_reports_match_ledger_and_show_gain_separately(): void
+    {
+        [$user] = $this->createUserContext();
+        app(\App\Support\AccessControlBootstrapper::class)->ensureForUser($user);
+        $batch = $this->createBatchForUser($user);
+        $this->actingAs($user);
+        $route = route('stock.adjust.store', $batch);
+        $input = ['quantity' => 3, 'adjustment_date' => now()->toDateTimeString(), 'direction' => 'increase', 'reason' => 'count_gain'];
+        $this->post($route, $input)->assertRedirect(route('stock.index'));
+        $this->post($route, $input)->assertSessionHasErrors('quantity');
+        $this->post($route, ['quantity' => 1, 'direction' => 'decrease', 'reason' => 'damaged'] + $input)
+            ->assertRedirect(route('stock.index'));
+        $ledger = app(\App\Support\Accounting\AccountingLedgerService::class);
+        $profit = $ledger->profitAndLoss($user, today(), today()->endOfDay());
+        $this->assertEquals(200, $profit['netProfit']);
+        $report = $this->get(route('reports.index', ['report' => 'profit_loss']))->assertOk();
+        $rows = collect($report->viewData('profitLossRows'))->pluck('amount', 'label');
+        $this->assertEquals(300, $rows['Inventory Adjustment Gains']);
+        $this->assertEquals(-100, $rows['Profit Before Inventory Gains']);
+        $this->assertEquals($profit['netProfit'], $rows['Net Profit After Expenses']);
+        $this->get(route('reports.index'))->assertOk()->assertViewHas('overallNetProfitCard', fn ($card) => $card['value'] == 200);
+    }
+
+    public function test_admin_cost_alert_scopes_stock_and_approved_sales(): void
+    {
+        [$user] = $this->createUserContext();
+        app(\App\Support\AccessControlBootstrapper::class)->ensureForUser($user);
+        $batch = $this->createBatchForUser($user, ['purchase_price' => 0]);
+        $this->createPendingSaleForBatch($user, $batch, 1);
+        DB::table('sale_items')->where('product_batch_id', $batch->id)->update(['purchase_price' => 0]);
+        [$other] = $this->createUserContext();
+        $foreign = $this->createBatchForUser($other, ['purchase_price' => 0]);
+        $this->actingAs($user)->get(route('dashboard'))->assertOk()
+            ->assertViewHas('costWarnings', fn ($data) => $data['batches'] === 1 && $data['lines'] == 0);
+        DB::table('sales')->where('client_id', $user->client_id)->update(['status' => 'approved', 'sale_date' => now()]);
+        $this->get(route('dashboard'))->assertOk()->assertSee('Missing or zero purchase cost')
+            ->assertSee($batch->batch_number)->assertDontSee($foreign->batch_number)
+            ->assertViewHas('costWarnings', fn ($data) => $data['lines'] == 1);
+    }
+
     public function test_adjustment_reasons_are_limited_to_the_selected_direction(): void
     {
         [$user] = $this->createUserContext();

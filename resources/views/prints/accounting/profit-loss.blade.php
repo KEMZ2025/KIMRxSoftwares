@@ -23,6 +23,14 @@
                 <div class="value">{{ number_format((float) $statement['totalExpenses'], 2) }}</div>
             </div>
             <div class="summary-card">
+                <div class="label">Profit Before Inventory Gains</div>
+                <div class="value">{{ number_format($statement['beforeInventoryGains'], 2) }}</div>
+            </div>
+            <div class="summary-card">
+                <div class="label">Inventory Adjustment Gains</div>
+                <div class="value">{{ number_format($statement['inventoryGains'], 2) }}</div>
+            </div>
+            <div class="summary-card">
                 <div class="label">Net Profit / Loss</div>
                 <div class="value">{{ number_format((float) $statement['netProfit'], 2) }}</div>
             </div>

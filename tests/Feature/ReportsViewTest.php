@@ -204,36 +204,27 @@ class ReportsViewTest extends TestCase
             'adjustment_date' => $today . ' 11:00:00',
         ]);
 
-        $response = $this->actingAs($user)->get(route('reports.index', [
-            'period' => 'today',
-        ]));
-
-        $response->assertOk();
-        $response->assertSee('Profit &amp; Loss Snapshot', false);
-        $response->assertSee('Damaged Goods Report');
-        $response->assertSee('Legacy Unspecified Payment Review');
-        $response->assertSee('Current Outstanding Receivables');
-        $response->assertSee('Current Outstanding Payables');
-        $response->assertSee('Top Performer');
-        $response->assertSee('Top Customers By Channel');
-        $response->assertSee('Retail Sales');
-        $response->assertSee('Overall Net Profit');
-        $response->assertSee($user->name);
-        $response->assertSee('Range Sales Detail');
-        $response->assertSee('Range Purchase Detail');
-        $response->assertSee('Money Impact By Reason');
-        $response->assertSee('Purchase Report Capsule x 12');
-        $response->assertSee('Out Of Stock Medicines');
-        $response->assertSee('Likely Money To Lose');
-        $response->assertSee('Paracetamol Tabs');
-        $response->assertSee('Out Of Stock Syrup');
-        $response->assertSee('Critical Painkiller');
-        $response->assertSee('150.00');
-        $response->assertSee('60.00');
-        $response->assertSee('36.00');
-        $response->assertSee('24.00');
-        $response->assertSee('75.00');
-        $response->assertSee('60.00');
+        $this->actingAs($user);
+        $section = fn ($name) => $this->get(route('reports.index', ['report' => $name, 'period' => 'today']))->assertOk();
+        $overview = $section('overview')->assertSee('Retail Sales')->assertSee('Overall Net Profit');
+        // The UGX 25 collection is already included in the cumulative UGX 50 paid.
+        $this->assertEquals(50, collect($overview->viewData('headlineCards'))->pluck('value', 'label')['Money Received']);
+        $profit = $section('profit_loss')->assertSee('Profit &amp; Loss Snapshot', false);
+        $amounts = collect($profit->viewData('profitLossRows'))->pluck('amount', 'label');
+        $this->assertEquals(150, $amounts['Sales Revenue']);
+        $this->assertEquals(60, $amounts['Gross Profit']);
+        $this->assertEquals(-36, $amounts['Damaged Goods Loss']);
+        $this->assertEquals(24, $amounts['Net Profit After Expenses']);
+        $section('damaged')->assertSee('Damaged Goods Report')->assertSee('Paracetamol Tabs')->assertSee('36.00');
+        $section('receivables')->assertSee('Current Outstanding Receivables')->assertSee('RPT-SALE-001');
+        $section('payables')->assertSee('Current Outstanding Payables')->assertSee('RPT-PUR-001');
+        $section('staff')->assertSee('Gross Profit by Dispenser')->assertSee($user->name);
+        $section('customers')->assertSee('Customer Sales Performance')->assertSee('Retail Customers');
+        $section('sales')->assertSee('Range Sales Detail')->assertSee('RPT-SALE-001')->assertSee('150.00');
+        $section('purchases')->assertSee('RPT-PUR-001')->assertDontSee('Purchase Report Capsule x 12');
+        $section('adjustments')->assertSee('Money Impact By Reason')->assertSee('Damaged');
+        $section('stock_risk')->assertSee('Out Of Stock Medicines')->assertSee('Likely Money To Lose')
+            ->assertSee('Out Of Stock Syrup')->assertSee('Critical Painkiller')->assertSee('60.00');
 
     }
 
@@ -447,14 +438,20 @@ class ReportsViewTest extends TestCase
         ]);
 
         $response = $this->actingAs($user)->get(route('reports.index', [
-            'period' => 'custom',
+            'report' => 'damaged', 'period' => 'custom',
             'date_from' => $today->toDateString(),
             'date_to' => $today->toDateString(),
         ]));
 
         $response->assertOk();
-        $response->assertSee('Current Product');
+        $response->assertSee('No damaged-goods adjustments were recorded in this period.');
         $response->assertDontSee('Old Product');
+        $oldDay = $today->copy()->subDays(7)->toDateString();
+        $this->get(route('reports.index', [
+            'report' => 'damaged', 'period' => 'custom', 'date_from' => $oldDay, 'date_to' => $oldDay,
+        ]))->assertOk()->assertSee('Old Product')->assertDontSee('Current Product');
+        $this->get(route('reports.index', ['report' => 'profit_detail', 'period' => 'today', 'profit_sale_type' => 'retail']))
+            ->assertOk()->assertSee('Current Product')->assertDontSee('Old Product');
     }
 
     public function test_reports_screen_lists_legacy_unspecified_sales_separately(): void
@@ -488,7 +485,7 @@ class ReportsViewTest extends TestCase
         ]);
 
         $response = $this->actingAs($user)->get(route('reports.index', [
-            'period' => 'today',
+            'report' => 'sales', 'period' => 'today',
         ]));
 
         $response->assertOk();
@@ -552,8 +549,9 @@ class ReportsViewTest extends TestCase
 
         $response->assertOk();
         $response->assertSee('Retail And Wholesale Profit Summary');
-        $response->assertSee('Stock Adjustment Money Impact');
         $response->assertSee('Business Mode:');
+        $this->get(route('reports.print', ['report' => 'adjustments', 'period' => 'today', 'autoprint' => 0]))
+            ->assertOk()->assertSee('Stock Adjustment Money Impact')->assertSee('Inventory Impact');
     }
 
     public function test_reports_screen_shows_retail_and_wholesale_profitability_with_net_profit_after_expenses(): void
@@ -665,7 +663,7 @@ class ReportsViewTest extends TestCase
         DB::table('accounting_expenses')->insert([
             'client_id' => $clientId,
             'branch_id' => $branchId,
-            'account_code' => 'EXP-001',
+            'account_code' => '50100',
             'expense_date' => $today . ' 12:00:00',
             'amount' => 30,
             'payment_method' => 'Cash',
@@ -678,19 +676,23 @@ class ReportsViewTest extends TestCase
         ]);
 
         $response = $this->actingAs($user)->get(route('reports.index', [
-            'period' => 'today',
+            'report' => 'overview', 'period' => 'today',
         ]));
 
         $response->assertOk();
         $response->assertSee('Retail Sales');
         $response->assertSee('Wholesale Sales');
         $response->assertSee('Overall Net Profit');
+        $response = $this->get(route('reports.index', ['report' => 'customers', 'period' => 'today']))->assertOk();
         $response->assertSee('Retail Customers');
         $response->assertSee('Wholesale Customers');
         $response->assertSee('Retail Giant');
         $response->assertSee('Wholesale Giant');
+        $response = $this->get(route('reports.index', ['report' => 'profit_loss', 'period' => 'today']))->assertOk();
         $response->assertSee('Operating Expenses');
-        $response->assertSee('90.00');
+        $amounts = collect($response->viewData('profitLossRows'))->pluck('amount', 'label');
+        $this->assertEquals(-30, $amounts['Operating Expenses']);
+        $this->assertEquals(90, $amounts['Net Profit After Expenses']);
     }
 
     public function test_reports_screen_hides_retail_channel_when_client_is_wholesale_only(): void
@@ -760,12 +762,13 @@ class ReportsViewTest extends TestCase
         ]);
 
         $response = $this->actingAs($user)->get(route('reports.index', [
-            'period' => 'today',
+            'report' => 'overview', 'period' => 'today',
         ]));
 
         $response->assertOk();
         $response->assertSee('Wholesale Sales');
         $response->assertDontSee('Retail Sales');
+        $response = $this->get(route('reports.index', ['report' => 'customers', 'period' => 'today']))->assertOk();
         $response->assertSee('Wholesale Customers');
         $response->assertDontSee('Retail Customers');
     }
@@ -849,7 +852,7 @@ class ReportsViewTest extends TestCase
         ]);
 
         $response = $this->actingAs($user)->get(route('reports.index', [
-            'period' => 'custom',
+            'report' => 'adjustments', 'period' => 'custom',
             'date_from' => $today,
             'date_to' => $today,
             'adjustment_direction' => 'decrease',

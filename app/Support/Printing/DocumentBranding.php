@@ -7,18 +7,18 @@ use App\Models\User;
 
 class DocumentBranding
 {
-    private static array $resolvedForUsers = [];
-
     public static function forUser(User $user): array
     {
         $cacheKey = implode(':', [
+            'kimrx.print.branding',
             (string) ($user->id ?? 'guest'),
             (string) ($user->client_id ?? 'no-client'),
             (string) ($user->branch_id ?? 'no-branch'),
         ]);
 
-        if (array_key_exists($cacheKey, self::$resolvedForUsers)) {
-            return self::$resolvedForUsers[$cacheKey];
+        $cache = request()->attributes;
+        if ($cache->has($cacheKey)) {
+            return $cache->get($cacheKey);
         }
 
         $user->loadMissing([
@@ -41,7 +41,7 @@ class DocumentBranding
         $branchPhone = self::cleanPlaceholderContact($branch?->phone);
         $branchAddress = self::cleanPlaceholderAddress($branch?->address, [$branch?->email, $branch?->phone]);
 
-        return self::$resolvedForUsers[$cacheKey] = [
+        $branding = [
             'client' => $client,
             'branch' => $branch,
             'settings' => $settings,
@@ -67,6 +67,9 @@ class DocumentBranding
             'logo_url' => self::resolveLogoUrl($client?->logo),
             'logo_file' => self::resolveLogoFile($client?->logo),
         ];
+        $cache->set($cacheKey, $branding);
+
+        return $branding;
     }
 
     private static function cleanPlaceholderContact(?string $value): ?string

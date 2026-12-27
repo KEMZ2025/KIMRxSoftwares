@@ -688,6 +688,21 @@
                 @break
 
             @case('sales')
+                @if($legacySales->isNotEmpty())
+                    <details class="panel">
+                        <summary>Legacy Unspecified Payment Review ({{ $legacySales->count() }})</summary>
+                        <div class="table-wrap">
+                            <table class="data-table">
+                                <thead><tr><th>Invoice</th><th>Receipt</th><th>Method</th><th class="text-right">Total</th></tr></thead>
+                                <tbody>
+                                    @foreach($legacySales as $sale)
+                                        <tr><td>{{ $sale->invoice_number }}</td><td>{{ $sale->receipt_number }}</td><td>{{ $sale->payment_method }}</td><td class="text-right">{{ $formatMoney($sale->total_amount) }}</td></tr>
+                                    @endforeach
+                                </tbody>
+                            </table>
+                        </div>
+                    </details>
+                @endif
                 <div class="panel">
                     <h2>Range Sales Detail</h2>
                     @if($selectedSalesReport->isEmpty())
@@ -795,6 +810,12 @@
             @case('adjustments')
                 <div class="panel">
                     <h2>Stock Adjustments</h2>
+                    @if($adjustmentBreakdown->isNotEmpty())
+                        <details>
+                            <summary>Money Impact By Reason</summary>
+                            @include('reports.adjustment-impact')
+                        </details>
+                    @endif
                     <div class="mini-stat-list" style="margin-bottom:16px;">
                         @foreach($adjustmentSummaryCards as $card)
                             <div class="mini-stat"><div class="name">{{ $card['label'] }}</div><div class="amount">{{ $card['kind'] === 'money' ? $formatMoney($card['value']) : $formatCount($card['value']) }}</div></div>

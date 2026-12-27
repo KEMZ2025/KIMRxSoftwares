@@ -89,16 +89,17 @@ class AccountingLedgerService
             }
         }
 
-        $salesRevenue = $this->balanceTotal($periodBalances, ['41000', '42000']);
-        $costOfSales = $this->balanceTotal($periodBalances, ['51000']);
-        $grossMargin = $salesRevenue - $costOfSales;
-        $adjustmentLosses = $this->balanceTotal($periodBalances, ChartOfAccounts::profitAndLossSections()['stock_losses']['codes']);
-        $operatingExpenses = $this->balanceTotal($periodBalances, ChartOfAccounts::operatingExpenseCodes());
+        $statement = $this->profitFromBalances($periodBalances);
+        $salesRevenue = $statement['salesRevenue'];
+        $costOfSales = $statement['costOfSales'];
+        $grossMargin = $statement['grossProfit'];
+        $adjustmentLosses = $statement['stockLosses'];
+        $operatingExpenses = $statement['operatingExpenses'];
         $supplierPayments = round($supplierPayments, 2);
         $customerCollections = round($customerCollections, 2);
         $fixedAssetAdditions = $this->balanceTotal($periodBalances, ['17200', '17300', '17400', '17500', '17900']);
-        $depreciationExpense = $this->balanceTotal($periodBalances, ChartOfAccounts::depreciationExpenseCodes());
-        $netProfit = $grossMargin - $operatingExpenses - $depreciationExpense - $adjustmentLosses;
+        $depreciationExpense = $statement['depreciationExpense'];
+        $netProfit = $statement['netProfit'];
 
         return [
             'categoryCards' => collect(ChartOfAccounts::categoryDefinitions())
@@ -183,6 +184,16 @@ class AccountingLedgerService
                     'label' => 'Customer Collections',
                     'value' => $customerCollections,
                     'tone' => 'blue',
+                ],
+                [
+                    'label' => 'Profit Before Inventory Gains',
+                    'value' => $statement['beforeInventoryGains'],
+                    'tone' => $statement['beforeInventoryGains'] >= 0 ? 'emerald' : 'rose',
+                ],
+                [
+                    'label' => 'Inventory Adjustment Gains',
+                    'value' => $statement['inventoryGains'],
+                    'tone' => 'emerald',
                 ],
                 [
                     'label' => 'Net Profit / Loss',
@@ -323,7 +334,11 @@ class AccountingLedgerService
 
     public function profitAndLoss(User $user, Carbon $from, Carbon $to): array
     {
-        $balances = $this->accountBalances($this->streamEntries($user, $from, $to));
+        return $this->profitFromBalances($this->accountBalances($this->streamEntries($user, $from, $to)));
+    }
+
+    private function profitFromBalances(array $balances): array
+    {
         $sections = collect(ChartOfAccounts::profitAndLossSections())
             ->map(fn (array $section) => $this->statementSection($section, $balances))
             ->values();
@@ -338,11 +353,17 @@ class AccountingLedgerService
         $grossProfit = round($salesRevenue - $costOfSales, 2);
         $totalExpenses = round($operatingExpenses + $depreciationExpense + $stockLosses, 2);
         $netProfit = round($grossProfit + $otherIncome - $totalExpenses, 2);
+        $inventoryGains = $this->balanceTotal($balances, ['43000']);
 
         return [
             'sections' => $sections,
             'salesRevenue' => $salesRevenue,
             'otherIncome' => $otherIncome,
+            'inventoryGains' => $inventoryGains,
+            'beforeInventoryGains' => round($netProfit - $inventoryGains, 2),
+            'damagedLoss' => $this->balanceTotal($balances, ['52000']),
+            'expiredLoss' => $this->balanceTotal($balances, ['52010']),
+            'donationLoss' => $this->balanceTotal($balances, ['52050']),
             'costOfSales' => $costOfSales,
             'grossProfit' => $grossProfit,
             'operatingExpenses' => $operatingExpenses,

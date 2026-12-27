@@ -191,6 +191,10 @@ class AccountingController extends Controller
             }
         }
 
+        $rows[] = ['Summary', '', 'Profit Before Inventory Gains', $data['statement']['beforeInventoryGains']];
+        $rows[] = ['Summary', '', 'Inventory Adjustment Gains', $data['statement']['inventoryGains']];
+        $rows[] = ['Summary', '', 'Net Profit / Loss', $data['statement']['netProfit']];
+
         return $this->downloadAsCsvOrPdf(
             $request,
             'profit-loss',

@@ -101,6 +101,8 @@
             @break
 
         @case('adjustments')
+            <h3>Stock Adjustment Money Impact</h3>
+            @include('reports.adjustment-impact')
             <p><strong>Stock Donations (at cost): {{ number_format($donationLoss, 2) }}</strong> (included in loss posted)</p>
             <div class="section"><h3>Stock Adjustments</h3><table><thead><tr><th>Date</th><th>Direction</th><th>Reason</th><th>Medicine</th><th>Batch</th><th class="amount">Qty</th><th class="amount">Unit Cost</th><th class="amount">Inventory Impact</th><th class="amount">Loss Posted</th><th>Books Effect</th></tr></thead><tbody>@forelse($selectedAdjustmentReport as $adjustment)<tr><td>{{ optional($adjustment->adjustment_date)->format('d M Y H:i') }}</td><td>{{ $adjustment->direction_label }}</td><td>{{ $adjustment->reason_label }}</td><td>{{ $adjustment->product?->name ?? 'Unknown Product' }}</td><td>{{ $adjustment->batch?->batch_number ?? 'N/A' }}</td><td class="amount">{{ number_format((float) $adjustment->quantity, 2) }}</td><td class="amount">{{ number_format((float) ($adjustment->unit_cost ?? 0), 2) }}</td><td class="amount">{{ number_format((float) ($adjustment->inventory_impact ?? 0), 2) }}</td><td class="amount">{{ number_format((float) ($adjustment->loss_amount ?? 0), 2) }}</td><td>{{ $adjustment->books_effect ?? 'Inventory books updated.' }}</td></tr>@empty<tr><td colspan="10">No stock adjustments matched the current filter.</td></tr>@endforelse</tbody></table></div>
             @break
