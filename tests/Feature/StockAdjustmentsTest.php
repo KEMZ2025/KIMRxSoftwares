@@ -15,6 +15,29 @@ class StockAdjustmentsTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_adjustment_reasons_are_limited_to_the_selected_direction(): void
+    {
+        [$user] = $this->createUserContext();
+        $batch = $this->createBatchForUser($user);
+        $form = $this->actingAs($user)->get(route('stock.adjust.create', $batch->id))
+            ->assertOk()->assertSee('Select direction first');
+        $options = $form->viewData('reasonsByDirection');
+        $this->assertSame(['count_gain', 'found_stock', 'customer_return', 'other'], array_keys($options['increase']));
+        $this->assertSame([
+            'supplier_return', 'count_loss', 'damaged', 'expired', 'theft_loss', 'sample_use', 'donation', 'other',
+        ], array_keys($options['decrease']));
+
+        foreach (['increase' => 'decrease', 'decrease' => 'increase'] as $direction => $opposite) {
+            foreach (array_diff_key($options[$opposite], $options[$direction]) as $reason => $label) {
+                $this->post(route('stock.adjust.store', $batch->id), [
+                    'direction' => $direction, 'reason' => $reason,
+                    'quantity' => 1, 'adjustment_date' => now()->toDateTimeString(),
+                ])->assertSessionHasErrors('reason');
+            }
+        }
+        $this->assertDatabaseCount('stock_adjustments', 0);
+    }
+
     public function test_donations_reduce_stock_and_profit_once_at_the_original_cost(): void
     {
         [$user] = $this->createUserContext();

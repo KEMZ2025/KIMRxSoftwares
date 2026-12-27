@@ -159,13 +159,8 @@
 
                     <div class="form-group">
                         <label for="reason">Reason *</label>
-                        <select name="reason" id="reason" required>
-                            <option value="">Select reason</option>
-                            @foreach($reasonOptions as $value => $label)
-                                <option value="{{ $value }}" {{ old('reason') === $value ? 'selected' : '' }}>
-                                    {{ $label }}
-                                </option>
-                            @endforeach
+                        <select name="reason" id="reason" required disabled>
+                            <option value="">Select direction first</option>
                         </select>
                     </div>
 
@@ -256,13 +251,15 @@
                 }
             }, { passive: false });
 
-            function updateAdjustmentHelp() {
-                const donation = document.querySelector('#reason option[value="donation"]');
-                if (donation) {
-                    donation.hidden = donation.disabled = directionInput.value !== 'decrease';
-                    if (donation.disabled && donation.selected) {
-                        document.getElementById('reason').value = '';
-                    }
+            const reasons = @js($reasonsByDirection);
+            const reasonInput = document.getElementById('reason');
+
+            function updateAdjustmentHelp(selectedReason = '') {
+                const options = reasons[directionInput.value];
+                reasonInput.disabled = !options;
+                reasonInput.replaceChildren(new Option(options ? 'Select reason' : 'Select direction first', ''));
+                for (const [value, label] of Object.entries(options || {})) {
+                    reasonInput.add(new Option(label, value, false, value === selectedReason));
                 }
                 if (directionInput.value === 'increase') {
                     quantityHint.textContent = 'Enter how much stock you are adding to this batch, not the final available quantity.';
@@ -280,8 +277,8 @@
                 helpBox.textContent = 'Enter only the stock amount you want to add or remove on this batch, not the final batch balance.';
             }
 
-            directionInput.addEventListener('change', updateAdjustmentHelp);
-            updateAdjustmentHelp();
+            directionInput.addEventListener('change', () => updateAdjustmentHelp());
+            updateAdjustmentHelp(@js(old('reason', '')));
         })();
     </script>
 </body>

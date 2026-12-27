@@ -133,7 +133,6 @@ class StockController extends Controller
             $product = $this->findScopedProductForUser($user, $request->integer('product'), ['unit']);
             $batch = null;
             $directionOptions = ['increase' => self::directionOptions()['increase']];
-            $reasonOptions = self::newBatchReasonOptions();
             $freeStock = 0;
         } else {
             $batch = $this->findScopedBatchForUser($user, $batch, [
@@ -146,16 +145,17 @@ class StockController extends Controller
 
             $product = $batch->product;
             $directionOptions = self::directionOptions();
-            $reasonOptions = self::reasonOptions();
             $freeStock = $this->batchFreeStock($batch);
         }
+
+        $reasonsByDirection = array_intersect_key(self::reasonsByDirection(), $directionOptions);
 
         return view('stock.adjust', compact(
             'batch',
             'product',
             'creatingBatch',
             'directionOptions',
-            'reasonOptions',
+            'reasonsByDirection',
             'freeStock',
             'clientName',
             'branchName'
@@ -179,10 +179,8 @@ class StockController extends Controller
         $directionOptions = $creatingBatch
             ? ['increase' => self::directionOptions()['increase']]
             : self::directionOptions();
-        $reasonOptions = $creatingBatch ? self::newBatchReasonOptions() : self::reasonOptions();
-        if ($request->input('direction') !== 'decrease') {
-            unset($reasonOptions['donation']);
-        }
+        $direction = $request->input('direction');
+        $reasonOptions = is_string($direction) ? (self::reasonsByDirection()[$direction] ?? []) : [];
         $rules = [
             'direction' => ['required', Rule::in(array_keys($directionOptions))],
             'reason' => ['required', Rule::in(array_keys($reasonOptions))],
@@ -417,14 +415,19 @@ class StockController extends Controller
         return (string) $batch === 'new';
     }
 
-    private static function newBatchReasonOptions(): array
+    private static function reasonsByDirection(): array
     {
-        return array_intersect_key(self::reasonOptions(), array_flip([
-            'count_gain',
-            'found_stock',
-            'customer_return',
-            'other',
-        ]));
+        $labels = self::reasonOptions();
+
+        return [
+            'increase' => array_intersect_key($labels, array_flip([
+                'count_gain', 'found_stock', 'customer_return', 'other',
+            ])),
+            'decrease' => array_intersect_key($labels, array_flip([
+                'supplier_return', 'count_loss', 'damaged', 'expired',
+                'theft_loss', 'sample_use', 'donation', 'other',
+            ])),
+        ];
     }
 
     private function findScopedBatchForUser($user, $batchId, array $with = []): ProductBatch
