@@ -38,13 +38,24 @@ class PurchasePricingGuardTest extends TestCase
 
         $data['submission_token'] = $token();
         $data['invoice_number'] = 'inv-double';
+        $this->post($url, $data)->assertSessionHasErrors('invoice_number')->assertSessionMissing('invoice_review');
+        $data['batch_number'] = ['B-2'];
         $this->post($url, $data)->assertSessionHasErrors('invoice_number')->assertSessionHas('invoice_review');
         $this->assertDatabaseCount('inventory_submissions', 1);
         $this->assertDatabaseCount('supplier_payments', 1);
         $data['confirm_existing_invoice'] = session('invoice_review');
         $this->get(route('purchases.create'))->assertOk()->assertSee('separate purchase');
+        $data['batch_number'] = ['b-1'];
+        $this->post($url, $data)->assertSessionHasErrors('invoice_number')->assertSessionMissing('invoice_review');
+        $this->assertDatabaseCount('purchases', 1);
+        $this->assertDatabaseCount('supplier_payments', 1);
+        $this->assertDatabaseCount('stock_movements', 1);
+        $data['batch_number'] = ['B-2'];
         $this->post($url, $data)->assertRedirect(route('purchases.index'));
         $this->assertDatabaseCount('purchases', 2);
+        $data['submission_token'] = $token();
+        $data['batch_number'] = ['B-1'];
+        $this->post($url, $data)->assertSessionHasErrors('invoice_number')->assertSessionMissing('invoice_review');
 
         $this->get(route('purchases.receive', $purchase))->assertOk()->assertSee('previous_received[]', false);
         $receive = route('purchases.storeReceive', $purchase);

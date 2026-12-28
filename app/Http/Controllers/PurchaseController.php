@@ -1001,12 +1001,40 @@ class PurchaseController extends Controller
             // Serialize separate tabs for this supplier even when the invoice does not exist yet.
             $supplier = Supplier::where('client_id', $user->client_id)
                 ->lockForUpdate()->findOrFail($validated['supplier_id']);
-            $existing = Purchase::query()->operational()->where('is_active', true)
+            $matches = Purchase::query()->operational()->where('is_active', true)
                 ->where('client_id', $user->client_id)->where('branch_id', $user->branch_id)
                 ->where('supplier_id', $supplier->id)
                 ->whereRaw('LOWER(TRIM(invoice_number)) = LOWER(?)', [trim($validated['invoice_number'])])
-                ->latest('id')->lockForUpdate()->first();
+                ->latest('id')->lockForUpdate()->get();
+            $existing = $matches->first();
             if ($existing) {
+                // Compare the original order, independent of row order, later receipts and payments.
+                $lineKey = static fn ($product, $batch, $expiry, $quantity, $cost) => [
+                    (int) $product, strtoupper(trim((string) $batch)), (string) $expiry,
+                    number_format((float) $quantity, 2, '.', ''), number_format((float) $cost, 2, '.', ''),
+                ];
+                $incoming = [];
+                for ($i = 0; $i < $rowCount; $i++) {
+                    $incoming[] = $lineKey($validated['product_id'][$i], $validated['batch_number'][$i],
+                        $validated['expiry_date'][$i] ?? null, $validated['ordered_quantity'][$i], $validated['unit_cost'][$i]);
+                }
+                sort($incoming);
+                $day = \Illuminate\Support\Carbon::parse($validated['purchase_date'])->toDateString();
+                foreach ($matches as $match) {
+                    if ($match->purchase_date->toDateString() !== $day) {
+                        continue;
+                    }
+                    $saved = $match->items()->lockForUpdate()->get()->map(fn ($item) => $lineKey(
+                        $item->product_id, $item->batch_number, $item->expiry_date?->toDateString(),
+                        $item->ordered_quantity, $item->unit_cost
+                    ))->all();
+                    sort($saved);
+                    if ($incoming === $saved) {
+                        DB::rollBack();
+                        return redirect()->route('purchases.create')->withInput($request->except('confirm_existing_invoice'))
+                            ->withErrors(['invoice_number' => "Duplicate blocked: invoice {$match->invoice_number} for {$supplier->name} on $day has the same order lines. Nothing saved. Open the existing purchase to receive more stock."]);
+                    }
+                }
                 $review = hash_hmac('sha256', json_encode([$user->id, $existing->id, $supplier->id, $validated['invoice_number']]), config('app.key'));
                 if ($request->input('confirm_existing_invoice') !== $review) {
                     DB::rollBack();
