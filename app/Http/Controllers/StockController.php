@@ -7,7 +7,7 @@ use App\Models\ProductBatch;
 use App\Models\StockAdjustment;
 use App\Models\StockMovement;
 use App\Support\AuditTrail;
-use App\Support\InventorySubmission;
+use App\Support\TransactionSubmission;
 use App\Support\BatchReservationService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
@@ -225,7 +225,7 @@ class StockController extends Controller
         DB::beginTransaction();
 
         try {
-            InventorySubmission::claim($request, 'adjustment');
+            TransactionSubmission::claim($request, 'adjustment');
             if ($creatingBatch) {
                 $product = Product::query()
                     ->where('client_id', $user->client_id)

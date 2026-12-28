@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Support\TransactionSubmission;
+
 use App\Models\Purchase;
 use App\Models\SupplierPayment;
 use App\Support\AuditTrail;
@@ -192,6 +194,7 @@ class SupplierAccountController extends Controller
         DB::beginTransaction();
 
         try {
+            TransactionSubmission::claim($request, 'supplier_payment');
             $purchase = $this->findLockedPayablePurchaseForUser($user, $purchase, ['supplier']);
 
             if (!$purchase->supplier_id || !$purchase->supplier) {
@@ -219,6 +222,12 @@ class SupplierAccountController extends Controller
                     'amount' => 'Payment exceeds the remaining balance on invoice ' . ($purchase->invoice_number ?? $purchase->id) . '.',
                 ]);
             }
+
+            TransactionSubmission::reviewMatch($request, SupplierPayment::query()
+                ->where('purchase_id', $purchase->id)->where('status', 'paid')
+                ->where('payment_method', $validated['payment_method'])
+                ->whereDate('payment_date', $request->date('payment_date')->toDateString()),
+                'supplier payment', $amount);
 
             $recordedPayment = SupplierPayment::create([
                 'client_id' => $purchase->client_id,

@@ -17,7 +17,7 @@ use App\Models\SupplierPayment;
 use App\Models\Unit;
 use App\Support\BatchReservationService;
 use App\Support\AuditTrail;
-use App\Support\InventorySubmission;
+use App\Support\TransactionSubmission;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -209,7 +209,7 @@ class PurchaseController extends Controller
         DB::beginTransaction();
 
         try {
-            InventorySubmission::claim($request, 'receive');
+            TransactionSubmission::claim($request, 'receive');
             $purchase = Purchase::query()->where('is_active', true)->operational()
                 ->lockForUpdate()->findOrFail($purchase->id);
             $this->ensurePurchaseAccess($purchase, $user);
@@ -766,7 +766,7 @@ class PurchaseController extends Controller
         DB::beginTransaction();
 
         try {
-            InventorySubmission::claim($request, 'add_items');
+            TransactionSubmission::claim($request, 'add_items');
             $purchase = Purchase::query()->where('is_active', true)->operational()
                 ->lockForUpdate()->findOrFail($purchase->id);
             $this->ensurePurchaseAccess($purchase, $user);
@@ -997,7 +997,7 @@ class PurchaseController extends Controller
         DB::beginTransaction();
 
         try {
-            InventorySubmission::claim($request, 'purchase');
+            TransactionSubmission::claim($request, 'purchase');
             // Serialize separate tabs for this supplier even when the invoice does not exist yet.
             $supplier = Supplier::where('client_id', $user->client_id)
                 ->lockForUpdate()->findOrFail($validated['supplier_id']);

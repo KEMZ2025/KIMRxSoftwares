@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Support\TransactionSubmission;
+
 use App\Models\AccountingExpense;
 use App\Models\FixedAsset;
 use App\Support\Accounting\AccountingLedgerService;
@@ -403,20 +405,29 @@ class AccountingController extends Controller
     {
         $validated = $this->validateExpense($request);
 
-        AccountingExpense::create([
-            'client_id' => $request->user()->client_id,
-            'branch_id' => $request->user()->branch_id,
-            'account_code' => $validated['account_code'],
-            'expense_date' => Carbon::parse($validated['expense_date'], config('app.timezone'))->endOfDay(),
-            'amount' => $validated['amount'],
-            'payment_method' => $validated['payment_method'],
-            'payee_name' => $validated['payee_name'] ?? null,
-            'reference_number' => $validated['reference_number'] ?? null,
-            'description' => $validated['description'],
-            'source_of_funds' => $validated['source_of_funds'],
-            'entered_by' => $request->user()->id,
-            'is_active' => true,
-        ]);
+        TransactionSubmission::forBranch($request, 'expense', function () use ($request, $validated) {
+            TransactionSubmission::reviewMatch($request, AccountingExpense::query()
+                ->where('is_active', true)->where('account_code', $validated['account_code'])
+                ->whereDate('expense_date', $request->date('expense_date')->toDateString())
+                ->where('payment_method', $validated['payment_method'])
+                ->where('payee_name', $validated['payee_name'] ?? null),
+                'expense', (float) $validated['amount']);
+
+            AccountingExpense::create([
+                'client_id' => $request->user()->client_id,
+                'branch_id' => $request->user()->branch_id,
+                'account_code' => $validated['account_code'],
+                'expense_date' => Carbon::parse($validated['expense_date'], config('app.timezone'))->endOfDay(),
+                'amount' => $validated['amount'],
+                'payment_method' => $validated['payment_method'],
+                'payee_name' => $validated['payee_name'] ?? null,
+                'reference_number' => $validated['reference_number'] ?? null,
+                'description' => $validated['description'],
+                'source_of_funds' => $validated['source_of_funds'],
+                'entered_by' => $request->user()->id,
+                'is_active' => true,
+            ]);
+        });
 
         return redirect()
             ->route('accounting.expenses.index')

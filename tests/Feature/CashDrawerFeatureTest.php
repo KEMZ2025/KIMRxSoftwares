@@ -198,6 +198,7 @@ class CashDrawerFeatureTest extends TestCase
         ]);
 
         $response = $this->actingAs($user)->post(route('cash-drawer.draws.store'), [
+            'submission_token' => (string) \Illuminate\Support\Str::uuid(),
             'amount' => 150,
             'reason' => 'Bank deposit',
         ]);
@@ -205,6 +206,14 @@ class CashDrawerFeatureTest extends TestCase
         $response->assertRedirect();
         $response->assertSessionHasErrors('amount');
         $this->assertDatabaseCount('cash_drawer_draws', 0);
+        $this->assertDatabaseCount('inventory_submissions', 0);
+        $url = route('cash-drawer.draws.store');
+        $data = ['amount' => 25, 'reason' => 'Bank deposit', 'submission_token' => (string) \Illuminate\Support\Str::uuid()];
+        $this->post($url, $data)->assertSessionHasNoErrors();
+        $this->post($url, $data)->assertSessionHasErrors('submission_token');
+        $data['submission_token'] = (string) \Illuminate\Support\Str::uuid();
+        $this->post($url, $data)->assertSessionHasErrors('confirm_match');
+        $this->assertDatabaseCount('cash_drawer_draws', 1);
     }
 
     public function test_cash_drawer_alert_endpoint_returns_due_warning_once_per_signature(): void
@@ -309,6 +318,7 @@ class CashDrawerFeatureTest extends TestCase
 
         try {
             $response = $this->actingAs($user)->post(route('cash-drawer.shifts.open'), [
+                'submission_token' => (string) \Illuminate\Support\Str::uuid(),
                 'shift_opening_balance' => 120,
                 'shift_opening_note' => 'Morning float received from safe',
             ]);
@@ -328,6 +338,7 @@ class CashDrawerFeatureTest extends TestCase
             ]);
 
             $secondResponse = $this->actingAs($user)->post(route('cash-drawer.shifts.open'), [
+                'submission_token' => (string) \Illuminate\Support\Str::uuid(),
                 'shift_opening_balance' => 50,
                 'shift_opening_note' => 'Second shift attempt',
             ]);
@@ -371,6 +382,7 @@ class CashDrawerFeatureTest extends TestCase
 
         try {
             $this->actingAs($user)->post(route('cash-drawer.shifts.open'), [
+                'submission_token' => (string) \Illuminate\Support\Str::uuid(),
                 'shift_opening_balance' => 100,
                 'shift_opening_note' => 'Morning shift',
             ])->assertRedirect();
@@ -446,12 +458,16 @@ class CashDrawerFeatureTest extends TestCase
             Carbon::setTestNow($today->copy()->setTime(11, 0));
 
             $shift = CashDrawerShift::query()->firstOrFail();
-            $response = $this->actingAs($user)->post(route('cash-drawer.shifts.close', $shift), [
+            $input = [
+                'submission_token' => (string) \Illuminate\Support\Str::uuid(),
                 'counted_cash' => 300,
                 'banked_amount' => 100,
                 'handover_amount' => 50,
                 'closing_note' => 'Banked part of the shift cash',
-            ]);
+            ];
+            $url = route('cash-drawer.shifts.close', $shift);
+            $response = $this->actingAs($user)->post($url, $input);
+            $this->post($url, $input)->assertSessionHasErrors('submission_token');
 
             $response->assertRedirect(route('cash-drawer.index'));
             $this->assertDatabaseHas('cash_drawer_shifts', [
@@ -481,11 +497,13 @@ class CashDrawerFeatureTest extends TestCase
 
         try {
             $this->actingAs($user)->post(route('cash-drawer.shifts.open'), [
+                'submission_token' => (string) \Illuminate\Support\Str::uuid(),
                 'shift_opening_balance' => 100,
                 'shift_opening_note' => 'Morning shift',
             ])->assertRedirect();
 
             $blockedClose = $this->actingAs($user)->post(route('cash-drawer.day.close'), [
+                'submission_token' => (string) \Illuminate\Support\Str::uuid(),
                 'day_counted_cash' => 100,
                 'day_closing_note' => 'Trying too early',
             ]);
@@ -497,6 +515,7 @@ class CashDrawerFeatureTest extends TestCase
 
             $shift = CashDrawerShift::query()->firstOrFail();
             $this->actingAs($user)->post(route('cash-drawer.shifts.close', $shift), [
+                'submission_token' => (string) \Illuminate\Support\Str::uuid(),
                 'counted_cash' => 100,
                 'banked_amount' => 0,
                 'handover_amount' => 0,
@@ -504,6 +523,7 @@ class CashDrawerFeatureTest extends TestCase
             ])->assertRedirect();
 
             $this->actingAs($user)->post(route('cash-drawer.day.close'), [
+                'submission_token' => (string) \Illuminate\Support\Str::uuid(),
                 'day_counted_cash' => 100,
                 'day_closing_note' => 'Balanced day',
             ])->assertRedirect(route('cash-drawer.index'));
@@ -515,6 +535,7 @@ class CashDrawerFeatureTest extends TestCase
             $this->assertSame('0.00', $session->day_closing_variance);
 
             $drawWhileClosed = $this->actingAs($user)->post(route('cash-drawer.draws.store'), [
+                'submission_token' => (string) \Illuminate\Support\Str::uuid(),
                 'amount' => 10,
                 'reason' => 'Late bank deposit',
             ]);
@@ -523,6 +544,7 @@ class CashDrawerFeatureTest extends TestCase
             $drawWhileClosed->assertSessionHasErrors('amount');
 
             $this->actingAs($user)->post(route('cash-drawer.day.reopen'), [
+                'submission_token' => (string) \Illuminate\Support\Str::uuid(),
                 'day_reopen_reason' => 'Correcting the closing after review',
             ])->assertRedirect(route('cash-drawer.index'));
 
@@ -530,6 +552,7 @@ class CashDrawerFeatureTest extends TestCase
             $this->assertNotNull($session->day_reopened_at);
 
             $this->actingAs($user)->post(route('cash-drawer.draws.store'), [
+                'submission_token' => (string) \Illuminate\Support\Str::uuid(),
                 'amount' => 10,
                 'reason' => 'Late bank deposit',
             ])->assertRedirect(route('cash-drawer.index'));
@@ -554,6 +577,7 @@ class CashDrawerFeatureTest extends TestCase
 
         $this->actingAs($user)
             ->post(route('cash-drawer.shifts.open'), [
+                'submission_token' => (string) \Illuminate\Support\Str::uuid(),
                 'shift_opening_balance' => 100,
                 'shift_opening_note' => 'Attempt while disabled',
             ])
@@ -561,6 +585,7 @@ class CashDrawerFeatureTest extends TestCase
 
         $this->actingAs($user)
             ->post(route('cash-drawer.day.close'), [
+                'submission_token' => (string) \Illuminate\Support\Str::uuid(),
                 'day_counted_cash' => 0,
                 'day_closing_note' => 'Attempt while disabled',
             ])

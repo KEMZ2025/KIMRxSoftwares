@@ -34,13 +34,17 @@ class CustomerCollectionsTest extends TestCase
             'balance_due' => 50,
         ]);
 
-        $response = $this->actingAs($user)->post(route('customers.collections.store', $selectedSale), [
+        $input = [
+            'submission_token' => (string) \Illuminate\Support\Str::uuid(),
             'payment_method' => 'bank',
             'amount' => 20,
             'reference_number' => 'BNK-REF-001',
             'payment_date' => '2026-04-19 09:15:00',
             'notes' => 'Paid for the second invoice only.',
-        ]);
+        ];
+        $url = route('customers.collections.store', $selectedSale);
+        $response = $this->actingAs($user)->post($url, $input);
+        $this->post($url, $input)->assertSessionHasErrors('submission_token');
 
         $response->assertRedirect(route('customers.show', $customerId));
 
@@ -89,6 +93,7 @@ class CustomerCollectionsTest extends TestCase
         $response = $this->from(route('customers.collections.create', $sale))
             ->actingAs($user)
             ->post(route('customers.collections.store', $sale), [
+                'submission_token' => (string) \Illuminate\Support\Str::uuid(),
                 'payment_method' => 'mtn',
                 'amount' => 35,
                 'reference_number' => 'MTN-123',
@@ -259,12 +264,16 @@ class CustomerCollectionsTest extends TestCase
             'payment_date' => '2026-04-19 12:00:00',
         ]);
 
-        $response = $this->actingAs($user)->post(route('customers.collections.reverse.store', $payment), [
+        $input = [
+            'submission_token' => (string) \Illuminate\Support\Str::uuid(),
             'amount' => 5,
             'payment_date' => '2026-04-19 13:00:00',
             'reference_number' => 'REV-001',
             'notes' => 'Wrong amount posted to this invoice.',
-        ]);
+        ];
+        $url = route('customers.collections.reverse.store', $payment);
+        $response = $this->actingAs($user)->post($url, $input);
+        $this->post($url, $input)->assertSessionHasErrors('submission_token');
 
         $response->assertRedirect(route('customers.collections.create', $selectedSale));
 
@@ -319,6 +328,7 @@ class CustomerCollectionsTest extends TestCase
         ]);
 
         $response = $this->actingAs($user)->post(route('customers.collections.reverse.store', $payment), [
+            'submission_token' => (string) \Illuminate\Support\Str::uuid(),
             'amount' => 60,
             'payment_date' => '2026-04-19 14:30:00',
             'notes' => 'Payment was posted to the wrong invoice.',

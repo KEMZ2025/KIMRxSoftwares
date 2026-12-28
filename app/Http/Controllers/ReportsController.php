@@ -1282,7 +1282,9 @@ class ReportsController extends Controller
         $cancelledSalesCount = (int) (clone $cancelledSales)->count();
         $cancelledSalesValue = (float) (clone $cancelledSales)->sum('total_amount');
 
-        $overallNetProfitCard = $headlineCards = $profitLossRows = [];
+        $overallNetProfitCard = $profitLossRows = [];
+        $moneyReceivedCard = ['label' => 'Money Received', 'value' => $totalMoneyReceived, 'kind' => 'money', 'tone' => 'blue'];
+        $headlineCards = [$moneyReceivedCard];
         // Avoid streaming the journal for unrelated reports like expiry and purchase lists.
         if (in_array($activeReport, ['overview', 'profit_loss'], true)
             || in_array($this->downloadSection($request), ['overview', 'profit_loss', 'full'], true)) {
@@ -1321,7 +1323,7 @@ class ReportsController extends Controller
                 ['label' => 'Profit Before Inventory Gains', 'value' => $statement['beforeInventoryGains'], 'kind' => 'money', 'tone' => $statement['beforeInventoryGains'] >= 0 ? 'emerald' : 'rose'],
                 ['label' => 'Inventory Adjustment Gains', 'value' => $statement['inventoryGains'], 'kind' => 'money', 'tone' => 'teal'],
                 ['label' => 'Stock Loss Posted', 'value' => $totalStockLoss, 'kind' => 'money', 'tone' => 'rose'],
-                ['label' => 'Money Received', 'value' => $totalMoneyReceived, 'kind' => 'money', 'tone' => 'blue'],
+                $moneyReceivedCard,
                 ['label' => 'Supplier Paid', 'value' => $supplierPaymentsTotal, 'kind' => 'money', 'tone' => 'amber'],
                 ['label' => 'Open Receivables', 'value' => $openReceivables, 'kind' => 'money', 'tone' => 'violet'],
                 ['label' => 'Open Payables', 'value' => $openPayables, 'kind' => 'money', 'tone' => 'slate'],

@@ -277,6 +277,7 @@ class MoneyReceivedReportingTest extends TestCase
     private function collectPayment(User $user, Sale $sale, Carbon $date, float $amount, string $method = 'bulky_cash'): Payment
     {
         $this->actingAs($user)->post(route('customers.collections.store', $sale), [
+            'submission_token' => (string) \Illuminate\Support\Str::uuid(),
             'payment_method' => $method, 'amount' => $amount,
             'payment_date' => $date->copy()->setTime(10, 0)->toDateTimeString(),
         ])->assertSessionHasNoErrors()->assertRedirect();
@@ -287,6 +288,7 @@ class MoneyReceivedReportingTest extends TestCase
     private function reversePayment(User $user, Payment $payment, Carbon $date, float $amount): void
     {
         $this->actingAs($user)->post(route('customers.collections.reverse.store', $payment), [
+            'submission_token' => (string) \Illuminate\Support\Str::uuid(),
             'amount' => $amount, 'payment_date' => $date->copy()->setTime(12, 0)->toDateTimeString(),
             'notes' => 'Test collection reversal.',
         ])->assertSessionHasNoErrors()->assertRedirect();

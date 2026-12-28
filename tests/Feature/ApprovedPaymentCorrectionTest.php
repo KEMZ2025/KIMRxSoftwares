@@ -76,6 +76,7 @@ class ApprovedPaymentCorrectionTest extends TestCase
         $this->put(route('sales.correctApprovedPayment', $sale), $this->payload($user, $sale, $customer))
             ->assertSessionHasNoErrors();
         $this->post(route('customers.collections.store', $sale), [
+            'submission_token' => (string) \Illuminate\Support\Str::uuid(),
             'payment_method' => 'petty_cash', 'amount' => 30, 'payment_date' => today()->toDateString(),
         ])->assertSessionHasNoErrors();
         $this->assertEquals(70, $sale->fresh()->balance_due);

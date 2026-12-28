@@ -135,6 +135,7 @@
 
             <form method="POST" action="{{ route('customers.collections.store', $sale->id) }}">
                 @csrf
+                @include('partials.inventory-submission', ['operation' => 'customers.collections.store'])
 
                 <div class="form-row">
                     <div class="form-group">

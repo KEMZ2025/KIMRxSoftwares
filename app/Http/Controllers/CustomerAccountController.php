@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Support\TransactionSubmission;
+
 use App\Models\Customer;
 use App\Models\Payment;
 use App\Models\Sale;
@@ -189,6 +191,7 @@ class CustomerAccountController extends Controller
         DB::beginTransaction();
 
         try {
+            TransactionSubmission::claim($request, 'customer_collection');
             $sale = $this->findLockedCollectableSaleForUser($user, $sale, ['customer']);
 
             if (!$sale->customer_id) {
@@ -217,6 +220,12 @@ class CustomerAccountController extends Controller
                     'amount' => 'Payment exceeds the remaining balance on invoice ' . ($sale->invoice_number ?? $sale->id) . '.',
                 ]);
             }
+
+            TransactionSubmission::reviewMatch($request, Payment::query()
+                ->where('sale_id', $sale->id)->where('status', 'received')
+                ->where('payment_method', $validated['payment_method'])
+                ->whereDate('payment_date', $request->date('payment_date')->toDateString()),
+                'customer collection', $amount);
 
             $recordedPayment = Payment::create([
                 'client_id' => $sale->client_id,
@@ -321,6 +330,7 @@ class CustomerAccountController extends Controller
         DB::beginTransaction();
 
         try {
+            TransactionSubmission::claim($request, 'collection_reversal');
             $payment = $this->findLockedReversiblePaymentForUser($user, $payment, [
                 'sale.customer',
                 'reversals',
@@ -363,6 +373,11 @@ class CustomerAccountController extends Controller
                 'payment_method' => $sale->payment_method,
                 'reversed_payment_id' => $payment->id,
             ];
+
+            TransactionSubmission::reviewMatch($request, Payment::query()
+                ->where('reversal_of_payment_id', $payment->id)
+                ->whereDate('payment_date', $request->date('payment_date')->toDateString()),
+                'collection reversal', $amount);
 
             $reversalPayment = Payment::create([
                 'client_id' => $sale->client_id,

@@ -143,13 +143,17 @@ class SupplierPaymentsTest extends TestCase
             'balance_due' => 50,
         ]);
 
-        $response = $this->actingAs($user)->post(route('suppliers.payments.store', $selectedPurchase), [
+        $input = [
+            'submission_token' => (string) \Illuminate\Support\Str::uuid(),
             'payment_method' => 'bank',
             'amount' => 20,
             'reference_number' => 'SUP-BNK-001',
             'payment_date' => '2026-04-19 09:15:00',
             'notes' => 'Paid against second invoice only.',
-        ]);
+        ];
+        $url = route('suppliers.payments.store', $selectedPurchase);
+        $response = $this->actingAs($user)->post($url, $input);
+        $this->post($url, $input)->assertSessionHasErrors('submission_token');
 
         $response->assertRedirect(route('suppliers.show', $supplierId));
 
@@ -177,6 +181,32 @@ class SupplierPaymentsTest extends TestCase
         ]);
     }
 
+    public function test_same_day_equal_instalments_need_confirmation_and_a_fresh_token(): void
+    {
+        [$user, $clientId, $branchId] = $this->createUserContext();
+        $supplier = $this->createSupplier($clientId, 'Instalments');
+        $invoice = $this->createPurchase($user->id, $clientId, $branchId, $supplier, [
+            'invoice_number' => 'INST-1', 'total_amount' => 100, 'amount_paid' => 0, 'balance_due' => 100,
+        ]);
+        $this->actingAs($user);
+        $url = route('suppliers.payments.store', $invoice);
+        $form = route('suppliers.payments.create', $invoice);
+        $input = ['submission_form' => 'suppliers.payments.store', 'amount' => 20,
+            'payment_method' => 'bank', 'payment_date' => now()->format('Y-m-d\TH:i')];
+        $this->from($form)->post($url, $input)->assertSessionHasErrors('submission_token');
+        $input['submission_token'] = (string) \Illuminate\Support\Str::uuid();
+        $this->post($url, $input)->assertSessionHasNoErrors();
+        $input['submission_token'] = (string) \Illuminate\Support\Str::uuid();
+        $this->post($url, $input)->assertSessionHasErrors('confirm_match');
+        $this->assertEquals(80, $invoice->fresh()->balance_due);
+        $input['confirm_match'] = session('transaction_review.key');
+        $this->get($form)->assertOk()->assertSee('separate transaction')->assertSee($input['submission_token']);
+        $this->post($url, $input)->assertSessionHasNoErrors();
+        $this->post($url, $input)->assertSessionHasErrors('submission_token');
+        $this->assertEquals(60, $invoice->fresh()->balance_due);
+        $this->assertDatabaseCount('supplier_payments', 2);
+    }
+
     public function test_supplier_overpayment_is_rejected_for_a_single_invoice(): void
     {
         [$user, $clientId, $branchId] = $this->createUserContext();
@@ -191,6 +221,7 @@ class SupplierPaymentsTest extends TestCase
         $response = $this->from(route('suppliers.payments.create', $purchase))
             ->actingAs($user)
             ->post(route('suppliers.payments.store', $purchase), [
+                'submission_token' => (string) \Illuminate\Support\Str::uuid(),
                 'payment_method' => 'mtn',
                 'amount' => 35,
                 'reference_number' => 'SUP-MTN-123',

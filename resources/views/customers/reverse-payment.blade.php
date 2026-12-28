@@ -113,6 +113,7 @@
 
             <form method="POST" action="{{ route('customers.collections.reverse.store', $payment->id) }}">
                 @csrf
+                @include('partials.inventory-submission', ['operation' => 'customers.collections.reverse.store'])
 
                 <div class="form-row">
                     <div class="form-group">

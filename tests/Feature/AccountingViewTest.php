@@ -415,7 +415,8 @@ class AccountingViewTest extends TestCase
         [$user, $clientId, $branchId] = $this->createUserContext();
         app(AccessControlBootstrapper::class)->ensureForUser($user);
 
-        $response = $this->actingAs($user)->post(route('accounting.expenses.store'), [
+        $input = [
+            'submission_token' => (string) \Illuminate\Support\Str::uuid(),
             'account_code' => '53001',
             'expense_date' => Carbon::today(config('app.timezone'))->toDateString(),
             'amount' => 125000,
@@ -424,7 +425,14 @@ class AccountingViewTest extends TestCase
             'reference_number' => 'EXP-POST-001',
             'description' => 'Monthly shop rent',
             'source_of_funds' => 'Operating Capital',
-        ]);
+        ];
+        $url = route('accounting.expenses.store');
+        $response = $this->actingAs($user)->post($url, $input);
+        $this->post($url, $input)->assertSessionHasErrors('submission_token');
+        $this->assertDatabaseCount('accounting_expenses', 1);
+        $input['submission_token'] = (string) \Illuminate\Support\Str::uuid();
+        $this->post($url, $input)->assertSessionHasErrors('confirm_match');
+        $this->assertDatabaseCount('accounting_expenses', 1);
 
         $response->assertRedirect(route('accounting.expenses.index'));
 
@@ -457,6 +465,7 @@ class AccountingViewTest extends TestCase
 
         $this->actingAs($user)
             ->post(route('accounting.expenses.store'), [
+                'submission_token' => (string) \Illuminate\Support\Str::uuid(),
                 'account_code' => '53001',
                 'expense_date' => Carbon::today(config('app.timezone'))->toDateString(),
                 'amount' => 25000,
@@ -642,6 +651,7 @@ class AccountingViewTest extends TestCase
             ->assertSee('53038 - Stationery');
 
         $this->actingAs($user)->post(route('accounting.expenses.store'), [
+            'submission_token' => (string) \Illuminate\Support\Str::uuid(),
             'account_code' => '53038',
             'expense_date' => Carbon::today(config('app.timezone'))->toDateString(),
             'amount' => 25000,
@@ -674,12 +684,12 @@ class AccountingViewTest extends TestCase
             'description' => 'Welfare expense', 'source_of_funds' => 'Operating Capital',
         ];
         foreach (['53040', '53041'] as $code) {
-            $this->post(route('accounting.expenses.store'), array_merge($payload, ['account_code' => $code]))
+            $this->post(route('accounting.expenses.store'), array_merge($payload, ['submission_token' => (string) \Illuminate\Support\Str::uuid(), 'account_code' => $code]))
                 ->assertSessionHasNoErrors()->assertRedirect(route('accounting.expenses.index'));
             $this->assertDatabaseHas('accounting_expenses', ['client_id' => $clientId, 'branch_id' => $branchId, 'account_code' => $code, 'amount' => 10000]);
         }
         foreach (['53005', '53029'] as $code) {
-            $this->post(route('accounting.expenses.store'), array_merge($payload, ['account_code' => $code]))->assertSessionHasErrors('account_code');
+            $this->post(route('accounting.expenses.store'), array_merge($payload, ['submission_token' => (string) \Illuminate\Support\Str::uuid(), 'account_code' => $code]))->assertSessionHasErrors('account_code');
             $expense = AccountingExpense::create(array_merge($payload, [
                 'client_id' => $clientId, 'branch_id' => $branchId, 'account_code' => $code,
                 'entered_by' => $user->id, 'is_active' => true,
@@ -697,6 +707,7 @@ class AccountingViewTest extends TestCase
         $this->actingAs($user)->get(route('accounting.expenses.create'))
             ->assertOk()->assertSee('53039 - Packaging Materials');
         $this->post(route('accounting.expenses.store'), [
+            'submission_token' => (string) \Illuminate\Support\Str::uuid(),
             'account_code' => '53039',
             'expense_date' => Carbon::today(config('app.timezone'))->toDateString(),
             'amount' => 10000,

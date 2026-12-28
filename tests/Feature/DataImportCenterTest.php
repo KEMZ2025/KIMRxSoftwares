@@ -212,6 +212,7 @@ class DataImportCenterTest extends TestCase
 
         $this->actingAs($user)
             ->post(route('customers.collections.store', $sale), [
+                'submission_token' => (string) \Illuminate\Support\Str::uuid(),
                 'payment_method' => 'petty_cash',
                 'amount' => 50000,
                 'payment_date' => '2026-04-02',
@@ -297,6 +298,7 @@ class DataImportCenterTest extends TestCase
 
         $this->actingAs($user)
             ->post(route('suppliers.payments.store', $purchase), [
+                'submission_token' => (string) \Illuminate\Support\Str::uuid(),
                 'payment_method' => 'bank',
                 'amount' => 80000,
                 'payment_date' => '2026-04-03',

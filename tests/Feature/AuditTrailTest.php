@@ -25,11 +25,13 @@ class AuditTrailTest extends TestCase
         ]);
 
         $this->actingAs($user)->put(route('cash-drawer.opening.update'), [
+            'submission_token' => (string) \Illuminate\Support\Str::uuid(),
             'opening_balance' => 120,
             'opening_note' => 'Morning float',
         ])->assertRedirect(route('cash-drawer.index'));
 
         $this->actingAs($user)->post(route('cash-drawer.draws.store'), [
+            'submission_token' => (string) \Illuminate\Support\Str::uuid(),
             'amount' => 20,
             'reason' => 'Bank deposit',
         ])->assertRedirect(route('cash-drawer.index'));
@@ -77,6 +79,8 @@ class AuditTrailTest extends TestCase
             'phone' => '0700000000',
             'address' => 'Kampala Road',
             'business_mode' => 'both',
+            'client_type' => 'paying',
+            'subscription_status' => 'active',
             'is_active' => '1',
         ], $this->featurePayload([
             'cash_drawer_enabled' => true,

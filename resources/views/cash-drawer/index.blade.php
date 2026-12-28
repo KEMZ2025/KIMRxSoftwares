@@ -498,6 +498,7 @@
                     @if ($canManageCashDrawer && !$dayClosed)
                         <form method="POST" action="{{ route('cash-drawer.shifts.close', $activeShift) }}">
                             @csrf
+                            @include('partials.inventory-submission', ['operation' => 'cash-drawer.shifts.close'])
 
                             <div class="field-grid">
                                 <div class="field">
@@ -558,6 +559,7 @@
                 @elseif ($canManageCashDrawer && !$dayClosed)
                     <form method="POST" action="{{ route('cash-drawer.shifts.open') }}">
                         @csrf
+                        @include('partials.inventory-submission', ['operation' => 'cash-drawer.shifts.open'])
 
                         <div class="field-grid">
                             <div class="field">
@@ -618,6 +620,7 @@
                     @if ($canManageCashDrawer && $canReopenDay)
                         <form method="POST" action="{{ route('cash-drawer.day.reopen') }}">
                             @csrf
+                            @include('partials.inventory-submission', ['operation' => 'cash-drawer.day.reopen'])
 
                             <div class="field-grid">
                                 <div class="field full">
@@ -637,6 +640,7 @@
                 @elseif ($canManageCashDrawer)
                     <form method="POST" action="{{ route('cash-drawer.day.close') }}">
                         @csrf
+                        @include('partials.inventory-submission', ['operation' => 'cash-drawer.day.close'])
 
                         <div class="field-grid">
                             <div class="field">
@@ -679,6 +683,7 @@
                 @elseif ($canManageCashDrawer && !$hasShiftActivity)
                     <form method="POST" action="{{ route('cash-drawer.opening.update') }}">
                         @csrf
+                        @include('partials.inventory-submission', ['operation' => 'cash-drawer.opening.update'])
                         @method('PUT')
 
                         <div class="field-grid">
@@ -728,6 +733,7 @@
                 @elseif ($canManageCashDrawer)
                     <form method="POST" action="{{ route('cash-drawer.draws.store') }}">
                         @csrf
+                        @include('partials.inventory-submission', ['operation' => 'cash-drawer.draws.store'])
 
                         <div class="field-grid">
                             <div class="field">

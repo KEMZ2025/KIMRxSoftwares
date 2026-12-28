@@ -2,7 +2,9 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\CashDrawerDraw;
 use App\Models\CashDrawerSession;
+use App\Support\TransactionSubmission;
 use App\Models\CashDrawerShift;
 use App\Support\AuditTrail;
 use App\Support\CashDrawerAlerts;
@@ -77,12 +79,13 @@ class CashDrawerController extends Controller
         ]);
 
         $beforeSummary = $this->cashDrawer->summaryForUser($user, $today, false);
-        $session = $this->cashDrawer->recordOpeningBalance(
-            $user,
-            (float) $validated['opening_balance'],
-            $validated['opening_note'] ?? null,
-            $today
-        );
+        $session = TransactionSubmission::forBranch($request, 'drawer_recordOpeningBalance', fn () =>
+            $this->cashDrawer->recordOpeningBalance(
+                $user,
+                (float) $validated['opening_balance'],
+                $validated['opening_note'] ?? null,
+                $today
+            ));
         $afterSummary = $this->cashDrawer->summaryForUser($user, $today, false);
 
         app(AuditTrail::class)->recordSafely(
@@ -122,12 +125,13 @@ class CashDrawerController extends Controller
             'shift_opening_note' => ['nullable', 'string', 'max:1000'],
         ]);
 
-        $shift = $this->cashDrawer->openShift(
-            $user,
-            (float) $validated['shift_opening_balance'],
-            $validated['shift_opening_note'] ?? null,
-            $today
-        );
+        $shift = TransactionSubmission::forBranch($request, 'drawer_openShift', fn () =>
+            $this->cashDrawer->openShift(
+                $user,
+                (float) $validated['shift_opening_balance'],
+                $validated['shift_opening_note'] ?? null,
+                $today
+            ));
 
         app(AuditTrail::class)->recordSafely(
             $user,
@@ -167,14 +171,15 @@ class CashDrawerController extends Controller
             'closing_note' => ['nullable', 'string', 'max:1000'],
         ]);
 
-        $shift = $this->cashDrawer->closeShift(
-            $user,
-            $shift,
-            (float) $validated['counted_cash'],
-            (float) ($validated['banked_amount'] ?? 0),
-            (float) ($validated['handover_amount'] ?? 0),
-            $validated['closing_note'] ?? null,
-        );
+        $shift = TransactionSubmission::forBranch($request, 'drawer_closeShift', fn () =>
+            $this->cashDrawer->closeShift(
+                $user,
+                $shift->refresh(),
+                (float) $validated['counted_cash'],
+                (float) ($validated['banked_amount'] ?? 0),
+                (float) ($validated['handover_amount'] ?? 0),
+                $validated['closing_note'] ?? null,
+            ));
         $afterSummary = $this->cashDrawer->shiftSummary($shift);
 
         app(AuditTrail::class)->recordSafely(
@@ -211,12 +216,13 @@ class CashDrawerController extends Controller
         ]);
 
         $beforeSummary = $this->cashDrawer->summaryForUser($user, $today, false);
-        $session = $this->cashDrawer->closeDay(
-            $user,
-            (float) $validated['day_counted_cash'],
-            $validated['day_closing_note'] ?? null,
-            $today
-        );
+        $session = TransactionSubmission::forBranch($request, 'drawer_closeDay', fn () =>
+            $this->cashDrawer->closeDay(
+                $user,
+                (float) $validated['day_counted_cash'],
+                $validated['day_closing_note'] ?? null,
+                $today
+            ));
 
         app(AuditTrail::class)->recordSafely(
             $user,
@@ -261,11 +267,12 @@ class CashDrawerController extends Controller
         ]);
 
         $beforeSummary = $this->cashDrawer->summaryForUser($user, $today, false);
-        $session = $this->cashDrawer->reopenDay(
-            $user,
-            $validated['day_reopen_reason'],
-            $today
-        );
+        $session = TransactionSubmission::forBranch($request, 'drawer_reopenDay', fn () =>
+            $this->cashDrawer->reopenDay(
+                $user,
+                $validated['day_reopen_reason'],
+                $today
+            ));
 
         app(AuditTrail::class)->recordSafely(
             $user,
@@ -305,12 +312,18 @@ class CashDrawerController extends Controller
         ]);
 
         $beforeSummary = $this->cashDrawer->summaryForUser($user, $today, false);
-        $draw = $this->cashDrawer->recordDraw(
-            $user,
-            (float) $validated['amount'],
-            $validated['reason'],
-            $today
-        );
+        $draw = TransactionSubmission::forBranch($request, 'drawer_recordDraw', function () use ($request, $validated, $user, $today) {
+            TransactionSubmission::reviewMatch($request, CashDrawerDraw::query()
+                ->whereDate('drawn_at', $today->toDateString())->where('reason', trim($validated['reason'])),
+                'cash draw', (float) $validated['amount']);
+
+            return $this->cashDrawer->recordDraw(
+                $user,
+                (float) $validated['amount'],
+                $validated['reason'],
+                $today
+            );
+        });
         $afterSummary = $this->cashDrawer->summaryForUser($user, $today, false);
 
         app(AuditTrail::class)->recordSafely(

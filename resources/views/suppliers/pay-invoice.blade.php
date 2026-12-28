@@ -99,6 +99,7 @@
 
             <form method="POST" action="{{ route('suppliers.payments.store', $purchase->id) }}">
                 @csrf
+                @include('partials.inventory-submission', ['operation' => 'suppliers.payments.store'])
 
                 <div class="form-grid">
                     <div class="form-group">

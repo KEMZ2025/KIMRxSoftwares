@@ -35,7 +35,7 @@ class VipExpenseOptionsTest extends TestCase
         $user = $this->userFor('VIP PHARMACY');
         $this->actingAs($user)->get(route('accounting.expenses.create'))->assertOk()
             ->assertSee('53042 - Gifts and Donations')->assertSee('Other (Non Operating)');
-        $this->post(route('accounting.expenses.store'), $this->payload())
+        $this->post(route('accounting.expenses.store'), ['submission_token' => (string) \Illuminate\Support\Str::uuid()] + $this->payload())
             ->assertSessionHasNoErrors()->assertRedirect(route('accounting.expenses.index'));
         $expense = AccountingExpense::sole();
         $this->assertEquals($user->client_id, $expense->client_id);
@@ -102,7 +102,7 @@ class VipExpenseOptionsTest extends TestCase
         $vip->update(['is_super_admin' => true]);
         $this->actingAs($vip)->withSession(['super_admin.context' => ['client_id' => $elohim->client_id, 'branch_id' => $elohim->branch_id]])
             ->get(route('accounting.expenses.create'))->assertOk()->assertDontSee('Gifts and Donations')->assertDontSee('Other (Non Operating)');
-        $this->post(route('accounting.expenses.store'), $this->payload())->assertSessionHasErrors('account_code');
+        $this->post(route('accounting.expenses.store'), ['submission_token' => (string) \Illuminate\Support\Str::uuid()] + $this->payload())->assertSessionHasErrors('account_code');
         $this->assertDatabaseCount('accounting_expenses', 0);
     }
 
