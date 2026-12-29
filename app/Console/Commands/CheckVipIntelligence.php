@@ -13,15 +13,21 @@ class CheckVipIntelligence extends Command
 {
     protected $signature = 'intelligence:check {--pilot : Enable the VIP check for this run only}
         {--sales : Include Stage 3A sales intelligence}
+        {--inventory : Stage 3B current inventory and 30/60/90 completed days}
         {--from= : First sale date (YYYY-MM-DD)} {--to= : Last sale date (defaults to first)}';
 
-    protected $description = 'KIM Intelligence 3.0: verify VIP Main Branch sales aggregates only';
+    protected $description = 'Read-only VIP Main Branch sales or inventory pilot';
 
     public function handle(IntelligenceEngine $engine): int
     {
         if (!$this->option('pilot')) {
             $this->info('KIM Intelligence is off. Use --pilot for one read-only check.');
             return self::SUCCESS;
+        }
+
+        if ($this->option('inventory') && ($this->option('sales') || $this->option('from') !== null || $this->option('to') !== null)) {
+            $this->error('Use --pilot --inventory alone for current stock.');
+            return self::INVALID;
         }
 
         try {
@@ -34,9 +40,13 @@ class CheckVipIntelligence extends Command
             if ($users->count() !== 1) {
                 throw new AuthorizationException();
             }
+            if ($this->option('inventory')) {
+                $this->printInventory($engine->inventory($users->first()));
+                return self::SUCCESS;
+            }
             $result = $engine->verifySales($users->first(), $this->option('from'), $this->option('to'), $this->option('sales'));
         } catch (AuthorizationException) {
-            $this->error('Pilot unavailable: check VIP Main Branch admin access and Reports settings.');
+            $this->error('Pilot unavailable: check VIP Main Branch admin access and module settings.');
             return self::FAILURE;
         } catch (InvalidArgumentException $e) {
             $this->error($e->getMessage());
@@ -60,6 +70,43 @@ class CheckVipIntelligence extends Command
         }
         $this->info('READ-ONLY CHECK PASSED: daily totals match the dashboard calculation.');
         return self::SUCCESS;
+    }
+
+    private function printInventory(array $data): void
+    {
+        $money = static fn (int $minor) => number_format($minor / 100, 2);
+        $this->info("KIM Intelligence 3B | VIP Main Branch | current stock {$data['today']}");
+        $this->line("Approved sales: {$data['start']} to {$data['end']} | units in last 30/60/90 days");
+        $this->line("Active products: {$data['products']} | free stock at known cost UGX ".$money($data['known_minor'])
+            ." | free batches missing cost: {$data['unknown_batches']}");
+        $this->line('Free excludes reserved, expired and flagged batches. Values exclude unknown costs.');
+        $this->line('Estimated cover: last three 30-day blocks weighted 3:2:1, newest first.');
+        $this->line('30-day top-up in whole units only with recent sales and 3+ selling days in 90.');
+        $this->line('Review pack sizes, expiry, supplier lead times and open orders separately. Up to five examples per group.');
+        $print = function (array $row) use ($money) {
+            $name = preg_replace('/[\p{C}<>]/u', '', (string) $row['name']);
+            $cover = $row['days'] === null ? 'n/a' : number_format($row['days'], 1).' days';
+            $this->line("#{$row['id']} $name | free {$row['free']} | sold ".implode('/', $row['sold'])
+                ." | cover $cover | top-up ".($row['suggest'] ?? '-')." | requests {$row['requests']}"
+                .' | UGX '.$money($row['value_minor']).($row['unknown'] ? ' + unknown cost' : ''));
+        };
+        foreach (['review' => 'Check reservations, quantities or missing expiry; estimates withheld',
+            'out' => 'No free stock with sales', 'urgent' => 'At risk: up to 7 days',
+            'low' => 'Over 7 but under 30 days', 'covered' => '30 to 90 days',
+            'excess' => 'Possible overstock: above 90 days', 'idle' => 'Free stock without sales in 90 days',
+            'empty' => 'No free stock and no sales'] as $key => $label) {
+            $group = $data['groups'][$key];
+            $this->info("$label: {$group['count']} | known free value UGX ".$money($group['value_minor']));
+            foreach ($group['top'] as $row) {
+                $print($row);
+            }
+        }
+        $this->info("Requested products without free stock: {$data['requested_count']} | unlisted requests: {$data['unlisted_requests']}");
+        $this->line('Pending or ordered requests in the same 90 days; signals only, not sales or confirmed losses.');
+        foreach ($data['requested'] as $row) {
+            $print($row);
+        }
+        $this->info('READ-ONLY INVENTORY COMPLETE | No orders or stock changes.');
     }
 
     private function printAnalysis(array $data, int $total): void

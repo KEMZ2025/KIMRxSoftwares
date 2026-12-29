@@ -18,7 +18,7 @@ final readonly class PilotScope
         public CarbonImmutable $through,
     ) {}
 
-    public static function resolve(User $actor, ?string $from, ?string $through): self
+    public static function resolve(User $actor, ?string $from, ?string $through, bool $inventory = false): self
     {
         $zone = config('app.timezone');
         $today = CarbonImmutable::today($zone);
@@ -49,10 +49,12 @@ final readonly class PilotScope
             ->where('is_active', true)->where('is_super_admin', false)
             ->whereHas('roles', fn ($roles) => $roles->where('roles.client_id', $client)
                 ->where('roles.name', 'Admin')->where('roles.is_system_role', true)
-                ->whereHas('permissions', fn ($p) => $p->where('permission_key', 'reports.view')))
+                ->whereHas('permissions', fn ($p) => $p->where('permission_key', 'reports.view'))
+                ->when($inventory, fn ($r) => $r->whereHas('permissions', fn ($p) => $p->where('permission_key', 'stock.view'))))
             ->exists();
         $settings = ClientSetting::where('client_id', $client)->first();
-        if (!$allowed || !$settings || !ClientFeatureAccess::permissionEnabled($settings, 'reports.view')) {
+        if (!$allowed || !$settings || !ClientFeatureAccess::permissionEnabled($settings, 'reports.view')
+            || ($inventory && !ClientFeatureAccess::permissionEnabled($settings, 'stock.view'))) {
             throw new AuthorizationException();
         }
 

@@ -40,7 +40,104 @@ class VipIntelligenceTest extends TestCase
         DB::enableQueryLog();
         $this->artisan('intelligence:check')->expectsOutputToContain('is off')->assertSuccessful();
         $this->artisan('intelligence:check --sales')->expectsOutputToContain('is off')->assertSuccessful();
+        $this->artisan('intelligence:check --inventory')->expectsOutputToContain('is off')->assertSuccessful();
         $this->assertEmpty(DB::getQueryLog());
+    }
+
+    public function test_inventory_uses_completed_days_current_free_stock_and_separate_request_counts(): void
+    {
+        $admin = $this->admin();
+        $other = $this->admin('OTHER');
+        $scope = $admin->only('client_id', 'branch_id');
+        $product = fn ($name) => DB::table('products')->insertGetId($scope + [
+            'name' => $name, 'is_active' => true, 'track_expiry' => true,
+        ]);
+        $a = $product('A');
+        $b = $product('B');
+        $c = $product('C');
+        $d = $product('D');
+        DB::table('products')->insert($other->only('client_id', 'branch_id') + ['name' => 'Other tenant', 'is_active' => true]);
+        $batch = fn ($pid, $qty, $reserved, $days, $cost = 10) => DB::table('product_batches')->insertGetId($scope + [
+            'product_id' => $pid, 'batch_number' => uniqid(), 'quantity_available' => $qty,
+            'reserved_quantity' => $reserved, 'purchase_price' => $cost, 'expiry_date' => today()->addDays($days),
+        ]);
+        $id = $batch($a, 6, 2, 100);
+        $batch($a, 1, 0, 0);
+        $batch($b, 20, 0, -1);
+        $batch($c, 7, 0, 100, 0);
+        $batch($d, 8, 2, 100);
+        $line = fn ($sale, $pid, $qty, $bid = null) => DB::table('sale_items')->insert([
+            'sale_id' => $sale->id, 'product_id' => $pid, 'product_batch_id' => $bid,
+            'quantity' => $qty, 'purchase_price' => 1, 'unit_price' => 2, 'total_amount' => 2 * $qty,
+        ]);
+        foreach ([0, 30, 60, 90, 91] as $days) {
+            $line($this->sale($admin, ['sale_date' => today()->subDays($days)]), $a, 30);
+        }
+        $yesterday = today()->subDay();
+        $line($this->sale($admin, ['status' => 'pending', 'sale_date' => $yesterday]), $a, 2, $id);
+        $line($this->sale($other, ['sale_date' => $yesterday]), $a, 100);
+        $line($this->sale($admin, ['sale_date' => $yesterday]), $b, 1);
+        foreach (['pending', 'ordered', 'closed'] as $status) {
+            DB::table('stock_requests')->insert($scope + ['product_id' => $b, 'medicine_name' => 'B',
+                'request_key' => 'test', 'submission_token' => uniqid(), 'status' => $status, 'created_at' => $yesterday]);
+        }
+        DB::enableQueryLog();
+        $report = app(IntelligenceEngine::class)->inventory($admin);
+        $this->assertLessThanOrEqual(8, count(DB::getQueryLog()));
+        foreach (DB::getQueryLog() as $query) {
+            $this->assertStringStartsWith('select', strtolower($query['query']));
+        }
+        $this->assertSame(4, $report['products']);
+        $this->assertSame(5000, $report['known_minor']);
+        $this->assertSame(1, $report['unknown_batches']);
+        $row = $report['groups']['urgent']['top'][0];
+        $this->assertEquals([30, 60, 90], $row['sold']);
+        $this->assertEquals(5, $row['days']);
+        $this->assertSame(25, $row['suggest']);
+        $this->assertSame($b, $report['groups']['out']['top'][0]['id']);
+        $this->assertNull($report['requested'][0]['suggest']);
+        $this->assertSame(2, $report['requested'][0]['requests']);
+        $this->assertSame($c, $report['groups']['idle']['top'][0]['id']);
+        $this->assertSame($d, $report['groups']['review']['top'][0]['id']);
+        $this->artisan('intelligence:check --pilot --inventory')->expectsQuestion('VIP administrator email', $admin->email)
+            ->expectsOutputToContain('READ-ONLY INVENTORY COMPLETE')->assertSuccessful();
+    }
+
+    public function test_inventory_weights_recent_demand_and_ranks_excess_by_known_value(): void
+    {
+        $admin = $this->admin();
+        $scope = $admin->only('client_id', 'branch_id');
+        $sales = [];
+        foreach ([1, 2, 3] as $day) {
+            $sales[] = $this->sale($admin, ['sale_date' => today()->subDays($day)]);
+        }
+        foreach ([10, 15, 45, 46, 60] as $units) {
+            $id = DB::table('products')->insertGetId($scope + ['name' => "Stock $units", 'is_active' => true]);
+            DB::table('product_batches')->insert($scope + ['product_id' => $id, 'batch_number' => 'B',
+                'quantity_available' => $units, 'purchase_price' => 50, 'expiry_date' => today()->addYear()]);
+            foreach ($sales as $sale) {
+                DB::table('sale_items')->insert(['sale_id' => $sale->id, 'product_id' => $id,
+                    'quantity' => 10, 'unit_price' => 70, 'purchase_price' => 50, 'total_amount' => 700]);
+            }
+        }
+        $groups = app(IntelligenceEngine::class)->inventory($admin)['groups'];
+        $this->assertEquals(20, $groups['low']['top'][0]['days']);
+        $this->assertSame(5, $groups['low']['top'][0]['suggest']);
+        $this->assertSame(2, $groups['covered']['count']);
+        $this->assertEquals([60, 46], array_column($groups['excess']['top'], 'free'));
+        $this->assertSame(530000, $groups['excess']['value_minor']);
+    }
+
+    public function test_inventory_requires_vip_inventory_access_and_current_mode(): void
+    {
+        $user = $this->admin();
+        $other = $this->admin('OTHER');
+        $this->artisan('intelligence:check --pilot --inventory --sales')->assertExitCode(2);
+        $this->artisan('intelligence:check --pilot --inventory --from=2025-11-01')->assertExitCode(2);
+        $this->artisan('intelligence:check --pilot --inventory')->expectsQuestion('VIP administrator email', $other->email)->assertFailed();
+        ClientSetting::where('client_id', $user->client_id)->update(['inventory_enabled' => false]);
+        $this->expectException(AuthorizationException::class);
+        app(IntelligenceEngine::class)->inventory($user);
     }
 
     public function test_sales_analysis_distinguishes_header_totals_product_costs_and_trends(): void

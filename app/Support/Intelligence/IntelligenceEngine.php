@@ -8,7 +8,7 @@ use RuntimeException;
 
 final class IntelligenceEngine
 {
-    public function verifySales(User $actor, ?string $from = null, ?string $through = null, bool $analyse = false): array
+    private function snapshot(callable $read): array
     {
         $db = DB::connection();
         if (in_array($db->getDriverName(), ['mysql', 'mariadb'], true)) {
@@ -21,7 +21,26 @@ final class IntelligenceEngine
             throw new RuntimeException('Unsupported pilot database.');
         }
 
-        return $db->transaction(function () use ($actor, $from, $through, $db, $analyse) {
+        return $db->transaction(function () use ($read, $db) {
+            $result = $read();
+            if (!$db->getPdo()->inTransaction()) {
+                throw new RuntimeException('Lost the database snapshot.');
+            }
+
+            return $result;
+        });
+    }
+
+    public function inventory(User $actor): array
+    {
+        return $this->snapshot(fn () => (new InventoryIntelligence())->summarize(
+            PilotScope::resolve($actor, null, null, inventory: true)
+        ));
+    }
+
+    public function verifySales(User $actor, ?string $from = null, ?string $through = null, bool $analyse = false): array
+    {
+        return $this->snapshot(function () use ($actor, $from, $through, $analyse) {
             $scope = PilotScope::resolve($actor, $from, $through);
             $sales = Sale::query()->where('client_id', $scope->clientId)->where('branch_id', $scope->branchId)
                 ->where('is_active', true)->where('status', 'approved')->operational();
@@ -49,9 +68,6 @@ final class IntelligenceEngine
             ];
             if ($analyse && $result['matches']) {
                 $result['analysis'] = (new SalesIntelligence())->summarize($scope, $result);
-            }
-            if (!$db->getPdo()->inTransaction()) {
-                throw new RuntimeException('Lost the database snapshot.');
             }
 
             return $result;
