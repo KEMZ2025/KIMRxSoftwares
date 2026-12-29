@@ -8,7 +8,7 @@ use RuntimeException;
 
 final class IntelligenceEngine
 {
-    public function verifySales(User $actor, ?string $from = null, ?string $through = null): array
+    public function verifySales(User $actor, ?string $from = null, ?string $through = null, bool $analyse = false): array
     {
         $db = DB::connection();
         if (in_array($db->getDriverName(), ['mysql', 'mariadb'], true)) {
@@ -21,7 +21,7 @@ final class IntelligenceEngine
             throw new RuntimeException('Unsupported pilot database.');
         }
 
-        return $db->transaction(function () use ($actor, $from, $through, $db) {
+        return $db->transaction(function () use ($actor, $from, $through, $db, $analyse) {
             $scope = PilotScope::resolve($actor, $from, $through);
             $sales = Sale::query()->where('client_id', $scope->clientId)->where('branch_id', $scope->branchId)
                 ->where('is_active', true)->where('status', 'approved')->operational();
@@ -29,7 +29,7 @@ final class IntelligenceEngine
             // The dashboard uses an inclusive end of day. Check the daily series against that total.
             $reference = (clone $sales)->whereBetween('sale_date', [$scope->from, $scope->through->endOfDay()])
                 ->selectRaw('COUNT(*) AS invoices, COALESCE(SUM(total_amount),0) AS amount')->first();
-            $days = $sales->where('sale_date', '>=', $scope->from)->where('sale_date', '<', $scope->through->addDay())
+            $days = (clone $sales)->where('sale_date', '>=', $scope->from)->where('sale_date', '<', $scope->through->addDay())
                 ->selectRaw('DATE(sale_date) AS sale_day, COUNT(*) AS invoices, SUM(total_amount) AS amount')
                 ->groupByRaw('DATE(sale_date)')->orderBy('sale_day')->get();
 
@@ -41,20 +41,24 @@ final class IntelligenceEngine
                 $count += (int) $day->invoices;
                 $daily[$day->sale_day] = ['invoices' => (int) $day->invoices, 'amount_minor' => $amount];
             }
-            if (!$db->getPdo()->inTransaction()) {
-                throw new RuntimeException('Lost the database snapshot.');
-            }
-
-            return [
+            $result = [
                 'from' => $scope->from->toDateString(), 'through' => $scope->through->toDateString(),
                 'currency' => 'UGX', 'kind' => 'recorded', 'source' => 'Dashboard: Sales Value',
                 'daily' => $daily, 'invoices' => $count, 'amount_minor' => $total,
                 'matches' => $count === (int) $reference->invoices && $total === self::minorUnits($reference->amount),
             ];
+            if ($analyse && $result['matches']) {
+                $result['analysis'] = (new SalesIntelligence())->summarize($scope, $result);
+            }
+            if (!$db->getPdo()->inTransaction()) {
+                throw new RuntimeException('Lost the database snapshot.');
+            }
+
+            return $result;
         });
     }
 
-    private static function minorUnits(mixed $amount): int
+    public static function minorUnits(mixed $amount): int
     {
         // Production DECIMAL sums arrive as strings. SQLite test aggregates can be floats.
         $decimal = is_float($amount) ? number_format($amount, 2, '.', '') : (string) $amount;
