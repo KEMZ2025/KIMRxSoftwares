@@ -22,7 +22,7 @@ final class InventoryIntelligence
         return DB::table('products as p')->where('p.client_id', $scope->clientId)
             ->where('p.branch_id', $scope->branchId)->where('p.is_active', true)
             ->leftJoinSub($demand, 'd', 'd.product_id', '=', 'p.id')
-            ->select('p.id', 'p.name', 'd.q30', 'd.q60', 'd.q90', 'd.selling_days')->orderBy('p.id')->cursor();
+            ->select('p.id', 'p.name', 'p.unit_id', 'd.q30', 'd.q60', 'd.q90', 'd.selling_days')->orderBy('p.id')->cursor();
     }
 
     public function summarize(PilotScope $scope): array
@@ -44,29 +44,8 @@ final class InventoryIntelligence
             $value = $batch['value'] ?? 0;
             $known += $value;
             $unknown += $batch['unknown'] ?? 0;
-            $q30 = IntelligenceEngine::minorUnits($p->q30 ?? 0);
-            $q60 = IntelligenceEngine::minorUnits($p->q60 ?? 0);
-            $q90 = IntelligenceEngine::minorUnits($p->q90 ?? 0);
-            // Quantities in hundredths. Summing cumulative windows weights successive 30-day blocks 3:2:1.
-            $weighted = $q30 + $q60 + $q90;
-            $days = $weighted > 0 ? $free * 180 / $weighted : null;
-            $group = match (true) {
-                !empty($batch['review']), $q30 < 0, $q60 < $q30, $q90 < $q60 => 'review',
-                !$q90 => $free ? 'idle' : 'empty',
-                !$free => 'out',
-                $days <= 7 => 'urgent',
-                $days < 30 => 'low',
-                $days > 90 => 'excess',
-                default => 'covered',
-            };
-            $row = [
-                'id' => $p->id, 'name' => $p->name, 'sold' => [$q30 / 100, $q60 / 100, $q90 / 100],
-                'free' => $free / 100, 'days' => $group === 'review' ? null : $days,
-                'requests' => (int) ($requests[$p->id] ?? 0), 'selling_days' => (int) $p->selling_days,
-                'value_minor' => $value, 'unknown' => $batch['unknown'] ?? 0,
-                'suggest' => in_array($group, ['out', 'urgent', 'low'], true) && $p->selling_days >= 3 && $q30 > 0
-                    ? (int) ceil(($weighted - 6 * $free) / 600) : null,
-            ];
+            $row = $this->coverage($p, $batch, (int) ($requests[$p->id] ?? 0));
+            $group = $row['group'];
             $groups[$group][] = $row;
             if (!$free && $row['requests'] && $group !== 'review') {
                 $signals[] = $row;
@@ -91,6 +70,36 @@ final class InventoryIntelligence
             'end' => $today->subDay()->toDateString(), 'products' => $count, 'known_minor' => $known,
             'unknown_batches' => $unknown, 'groups' => $summary, 'unlisted_requests' => (int) ($requests[''] ?? 0),
             'requested_count' => count($signals), 'requested' => $this->top($signals, [['requests', 'desc']]),
+        ];
+    }
+
+    public function coverage(object $p, array $batch, int $requests = 0): array
+    {
+        $free = $batch['free'] ?? 0;
+        $value = $batch['value'] ?? 0;
+        $q30 = IntelligenceEngine::minorUnits($p->q30 ?? 0);
+        $q60 = IntelligenceEngine::minorUnits($p->q60 ?? 0);
+        $q90 = IntelligenceEngine::minorUnits($p->q90 ?? 0);
+        // Quantities in hundredths. Summing cumulative windows weights successive 30-day blocks 3:2:1.
+        $weighted = $q30 + $q60 + $q90;
+        $days = $weighted > 0 ? $free * 180 / $weighted : null;
+        $group = match (true) {
+            !empty($batch['review']), $q30 < 0, $q60 < $q30, $q90 < $q60 => 'review',
+            !$q90 => $free ? 'idle' : 'empty',
+            !$free => 'out',
+            $days <= 7 => 'urgent',
+            $days < 30 => 'low',
+            $days > 90 => 'excess',
+            default => 'covered',
+        };
+        return [
+            'group' => $group,
+            'id' => $p->id, 'name' => $p->name, 'sold' => [$q30 / 100, $q60 / 100, $q90 / 100],
+            'free' => $free / 100, 'days' => $group === 'review' ? null : $days,
+            'requests' => $requests, 'selling_days' => (int) $p->selling_days,
+            'value_minor' => $value, 'unknown' => $batch['unknown'] ?? 0,
+            'suggest' => in_array($group, ['out', 'urgent', 'low'], true) && $p->selling_days >= 3 && $q30 > 0
+                ? (int) ceil(($weighted - 6 * $free) / 600) : null,
         ];
     }
 

@@ -15,6 +15,8 @@ class CheckVipIntelligence extends Command
         {--sales : Include Stage 3A sales intelligence}
         {--inventory : Stage 3B current inventory and 30/60/90 completed days}
         {--expiry : Stage 3C current expiry exposure and inventory risks}
+        {--purchasing : Stage 3D supplier prices and purchasing review}
+        {--product= : Filter purchasing by product ID or part of a medicine name}
         {--from= : First sale date (YYYY-MM-DD)} {--to= : Last sale date (defaults to first)}';
 
     protected $description = 'Read-only VIP Main Branch sales or inventory pilot';
@@ -26,10 +28,11 @@ class CheckVipIntelligence extends Command
             return self::SUCCESS;
         }
 
-        if (($this->option('inventory') || $this->option('expiry')) &&
-            ($this->option('sales') || $this->option('from') !== null || $this->option('to') !== null
-                || ($this->option('inventory') && $this->option('expiry')))) {
-            $this->error('Use --pilot with only one current stock option: --inventory or --expiry.');
+        $modes = array_filter([$this->option('inventory'), $this->option('expiry'), $this->option('purchasing')]);
+        $product = $this->option('product');
+        if (count($modes) > 1 || ($modes && ($this->option('sales') || $this->option('from') !== null || $this->option('to') !== null))
+            || ($product !== null && (!$this->option('purchasing') || trim($product) === ''))) {
+            $this->error('Use one pilot mode. Dates are for sales only; --product requires --purchasing.');
             return self::INVALID;
         }
 
@@ -42,6 +45,10 @@ class CheckVipIntelligence extends Command
             $users = User::where('email', $email)->limit(2)->get(['id', 'client_id', 'branch_id', 'is_super_admin']);
             if ($users->count() !== 1) {
                 throw new AuthorizationException();
+            }
+            if ($this->option('purchasing')) {
+                $this->printPurchasing($engine->purchasing($users->first(), $product === null ? null : trim($product)));
+                return self::SUCCESS;
             }
             if ($this->option('expiry')) {
                 $this->printExpiry($engine->expiry($users->first()));
@@ -77,6 +84,65 @@ class CheckVipIntelligence extends Command
         }
         $this->info('READ-ONLY CHECK PASSED: daily totals match the dashboard calculation.');
         return self::SUCCESS;
+    }
+
+    private function printPurchasing(array $data): void
+    {
+        $money = static fn ($minor) => number_format($minor / 100, 2);
+        $clean = static fn ($text) => preg_replace('/[\p{C}<>]/u', '', (string) $text);
+        $this->info("KIM Intelligence 3D | VIP Main Branch | UGX | {$data['start']} to {$data['today']}");
+        $this->line('Latest received invoice per active supplier, same product ID. Historical unit prices, not current quotes.');
+        $this->line('Check pack size, quantity discounts, delivery, expiry and terms. Issued LPOs may already be fulfilled.');
+        $this->line("Matched products: {$data['matched']} | comparable across suppliers: {$data['compared']}");
+        $this->line("30-day top-ups from weighted 30/60/90-day sales: {$data['needed']} | budgeted: {$data['priced']}"
+            .' | held for review: '.($data['needed'] - $data['priced']));
+        $this->info('Estimated budget UGX '.$money($data['budget']).' | potential saving vs latest eligible purchases UGX '.$money($data['saving']));
+        $labels = $data['results'] !== null ? ['results' => 'Medicine lookup (first 10; use ID to narrow)'] : [
+            'savings' => 'Largest estimated top-up savings',
+            'urgent' => 'Lowest cover with a price',
+            'alternatives' => 'Lower historical alternatives per unit, even if no order needed',
+            'rises' => 'Latest supplier price increases of 10% or more vs previous invoice',
+            'held' => 'Top-ups excluded from budget',
+            'anomalies' => 'Verify units or exceptional prices',
+            'excess' => 'Review before buying: over 90 days cover or stocked without sales',
+        ];
+        foreach ($labels as $key => $label) {
+            $this->info($label.($key === 'results' ? '' : ' (up to five)'));
+            foreach ($data[$key] as $row) {
+                $line = "#{$row['id']} ".$clean($row['name']).' | '.$clean($row['unit'])." | free {$row['free']}"
+                    .' | sold '.implode('/', $row['sold']).' | cover '.($row['days'] === null ? 'n/a' : round($row['days'], 1).' days');
+                if ($row['budget'] !== null) {
+                    $line .= " | top-up {$row['suggest']} | UGX ".$money($row['budget']).' | potential saving '.$money($row['saving']);
+                }
+                $this->line($line);
+                if ($row['checks']) {
+                    $this->warn('  Review: '.implode(', ', $row['checks']));
+                }
+                foreach ($row['offers'] as $index => $offer) {
+                    $latest = $row['latest'] === $offer;
+                    if ($key !== 'results' && $index >= 2 && !$latest) {
+                        continue;
+                    }
+                    $tag = count($row['offers']) === 1 ? 'Only reference' : ($offer['price'] === $row['offers'][0]['price'] ? 'Lowest recorded' : 'Compare');
+                    $this->line("  $tag | ".$clean($offer['name'])." #{$offer['supplier']} | ".$money($offer['price'])
+                        ." per unit | {$offer['date']} | invoice ".$clean($offer['invoice'])." | received {$offer['received']}"
+                        .($latest ? ' | latest purchase' : ''));
+                }
+                if ($row['difference']) {
+                    $this->line('  Below latest purchase by UGX '.$money($row['difference']).' per unit.');
+                }
+                if ($row['rise'] >= 10) {
+                    $this->line('  Latest supplier previously '.$money($row['prior']).sprintf(' | +%.1f%%', $row['rise']));
+                }
+                foreach ($data['sources'][$row['id']] ?? [] as $batch) {
+                    $conflict = $batch->batch_supplier && $batch->invoice_supplier && $batch->batch_supplier != $batch->invoice_supplier;
+                    $this->line('  On hand: batch '.$clean($batch->batch_number).' | expiry '.($batch->expiry_date ?? 'unknown')
+                        .' | '.($conflict ? 'conflicting suppliers' : $clean($batch->name ?? 'unknown supplier'))
+                        .' | invoice '.$clean($batch->invoice_number ?? 'unknown'));
+                }
+            }
+        }
+        $this->info('READ-ONLY PURCHASING COMPLETE | No orders, stock or payments changed.');
     }
 
     private function printExpiry(array $data): void

@@ -31,6 +31,13 @@ final class IntelligenceEngine
         });
     }
 
+    public function purchasing(User $actor, ?string $product = null): array
+    {
+        return $this->snapshot(fn () => (new PurchasingIntelligence())->summarize(
+            PilotScope::resolve($actor, null, null, purchasing: true), $product
+        ));
+    }
+
     public function expiry(User $actor): array
     {
         return $this->snapshot(fn () => (new ExpiryIntelligence())->summarize(

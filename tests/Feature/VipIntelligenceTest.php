@@ -42,7 +42,97 @@ class VipIntelligenceTest extends TestCase
         $this->artisan('intelligence:check --sales')->expectsOutputToContain('is off')->assertSuccessful();
         $this->artisan('intelligence:check --inventory')->expectsOutputToContain('is off')->assertSuccessful();
         $this->artisan('intelligence:check --expiry')->expectsOutputToContain('is off')->assertSuccessful();
+        $this->artisan('intelligence:check --purchasing')->expectsOutputToContain('is off')->assertSuccessful();
         $this->assertEmpty(DB::getQueryLog());
+    }
+
+    public function test_purchasing_uses_latest_received_price_per_supplier_with_branch_scoped_budget_and_trace(): void
+    {
+        $user = $this->admin();
+        $other = $this->admin('OTHER');
+        $scope = $user->only('client_id', 'branch_id');
+        $pid = DB::table('products')->insertGetId($scope + ['name' => 'Ocid test', 'is_active' => true]);
+        $supplier = fn ($name) => DB::table('suppliers')->insertGetId(['name' => $name, 'client_id' => $user->client_id, 'is_active' => true]);
+        $a = $supplier('Alpha');
+        $b = $supplier('Beta');
+        $buy = function ($vendor, $price, $days, $header = [], $line = []) use ($scope, $pid) {
+            $id = DB::table('purchases')->insertGetId($header + $scope + [
+                'supplier_id' => $vendor, 'purchase_date' => today()->subDays($days), 'invoice_number' => "REF-$days",
+                'invoice_status' => 'fully_received', 'source' => 'live', 'is_active' => true,
+            ]);
+            return DB::table('purchase_items')->insertGetId($line + [
+                'purchase_id' => $id, 'product_id' => $pid, 'batch_number' => 'Lot', 'ordered_quantity' => 100,
+                'received_quantity' => 100, 'quantity' => 100, 'unit_cost' => $price, 'total_cost' => 100 * $price,
+                'remaining_quantity' => 0,
+            ]);
+        };
+        $buy($a, 80, 30);
+        $buy($a, 100, 10);
+        $buy($b, 105, 15);
+        $source = $buy($b, 120, 2);
+        $buy($a, 1, 1, ['invoice_status' => 'returned_refunded']);
+        $buy($a, 2, 1, ['source' => 'migrated_purchase_history']);
+        $buy($a, 3, 1, [], ['received_quantity' => 0]);
+        $buy($a, 4, 1, $other->only('client_id', 'branch_id'));
+        $buy($a, 5, 1, [], ['deleted_at' => now()]);
+        DB::table('product_batches')->insert($scope + ['product_id' => $pid, 'batch_number' => 'Lot',
+            'purchase_item_id' => $source, 'expiry_date' => today()->addYear(), 'quantity_available' => 5]);
+        foreach ([1, 2, 3] as $days) {
+            $sale = $this->sale($user, ['sale_date' => today()->subDays($days)]);
+            DB::table('sale_items')->insert(['sale_id' => $sale->id, 'product_id' => $pid,
+                'quantity' => 10, 'unit_price' => 200, 'purchase_price' => 120, 'total_amount' => 2000]);
+        }
+        $engine = app(IntelligenceEngine::class);
+        DB::enableQueryLog();
+        $data = $engine->purchasing($user, 'ocid');
+        $this->assertLessThanOrEqual(11, count(DB::getQueryLog()));
+        foreach (DB::getQueryLog() as $query) {
+            $this->assertStringStartsWith('select', strtolower($query['query']));
+        }
+        $this->assertSame(1, $data['compared']);
+        $this->assertSame(100000, $data['budget']);
+        $this->assertSame(20000, $data['saving']);
+        $this->assertSame('Alpha', $data['results']->first()['offers'][0]['name']);
+        $this->assertSame('Beta', $data['sources'][$pid]->first()->name);
+        $this->assertSame(1, $data['rises']->count());
+        $this->artisan("intelligence:check --pilot --purchasing --product=$pid")->expectsQuestion('VIP administrator email', $user->email)
+            ->expectsOutputToContain('Lowest recorded | Alpha')->expectsOutputToContain('Below latest purchase by UGX 20.00')
+            ->expectsOutputToContain('READ-ONLY PURCHASING COMPLETE')->assertSuccessful();
+        DB::table('product_batches')->where('product_id', $pid)->update(['expiry_date' => today()->addDays(20)]);
+        $this->assertSame(0, $engine->purchasing($user)['priced']);
+        DB::table('product_batches')->where('product_id', $pid)->update(['expiry_date' => today()->addYear()]);
+        $order = DB::table('local_purchase_orders')->insertGetId($scope + [
+            'status' => 'issued', 'supplier_name' => 'Alpha', 'order_date' => today(), 'submission_token' => uniqid(),
+        ]);
+        DB::table('local_purchase_order_items')->insert(['local_purchase_order_id' => $order, 'line_number' => 1,
+            'product_id' => $pid, 'description' => 'Ocid test', 'quantity' => 10, 'unit_price' => 100, 'line_total' => 1000]);
+        $this->assertSame(0, $engine->purchasing($user)['priced']);
+        DB::table('local_purchase_orders')->where('id', $order)->update(['status' => 'cancelled']);
+        $this->assertSame(1, $engine->purchasing($user)['priced']);
+        DB::table('purchase_items')->where('id', $source)->update(['remaining_quantity' => 5]);
+        $this->assertSame(0, $engine->purchasing($user)['priced']);
+        DB::table('purchase_items')->where('id', $source)->update(['remaining_quantity' => 0]);
+        $buy($a, 20, 0);
+        $this->assertSame(1, $engine->purchasing($user)['anomalies']->count());
+        $this->assertSame(0, $engine->purchasing($user)['saving']);
+        $buy($b, 0, 0);
+        $this->assertSame(0, $engine->purchasing($user)['priced']);
+        $this->assertSame(0, $engine->purchasing($user, 'not in catalogue')['matched']);
+    }
+
+    public function test_purchasing_requires_authorized_vip_purchasing_and_supplier_access(): void
+    {
+        $user = $this->admin();
+        $other = $this->admin('OTHER');
+        $this->artisan('intelligence:check --pilot --purchasing --sales')->assertExitCode(2);
+        $this->artisan('intelligence:check --pilot --product=123')->assertExitCode(2);
+        $this->artisan('intelligence:check --pilot --purchasing')->expectsQuestion('VIP administrator email', $other->email)->assertFailed();
+        foreach (['purchases_enabled', 'suppliers_enabled'] as $setting) {
+            ClientSetting::where('client_id', $user->client_id)->update([$setting => false]);
+            $this->artisan('intelligence:check --pilot --purchasing')->expectsQuestion('VIP administrator email', $user->email)
+                ->expectsOutputToContain('Pilot unavailable')->assertFailed();
+            ClientSetting::where('client_id', $user->client_id)->update([$setting => true]);
+        }
     }
 
     public function test_expiry_shares_demand_across_lots_without_using_reserved_or_expired_units(): void

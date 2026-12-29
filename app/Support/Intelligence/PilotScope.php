@@ -18,7 +18,7 @@ final readonly class PilotScope
         public CarbonImmutable $through,
     ) {}
 
-    public static function resolve(User $actor, ?string $from, ?string $through, bool $inventory = false): self
+    public static function resolve(User $actor, ?string $from, ?string $through, bool $inventory = false, bool $purchasing = false): self
     {
         $zone = config('app.timezone');
         $today = CarbonImmutable::today($zone);
@@ -45,17 +45,27 @@ final readonly class PilotScope
         }
 
         // Normal sign-in helpers can seed permissions/settings. A pilot must never provision access.
+        $required = ['reports.view'];
+        if ($inventory || $purchasing) {
+            $required[] = 'stock.view';
+        }
+        if ($purchasing) {
+            array_push($required, 'purchases.view', 'suppliers.view');
+        }
         $allowed = User::whereKey($actor->getKey())->where('client_id', $client)->where('branch_id', $branch)
             ->where('is_active', true)->where('is_super_admin', false)
-            ->whereHas('roles', fn ($roles) => $roles->where('roles.client_id', $client)
-                ->where('roles.name', 'Admin')->where('roles.is_system_role', true)
-                ->whereHas('permissions', fn ($p) => $p->where('permission_key', 'reports.view'))
-                ->when($inventory, fn ($r) => $r->whereHas('permissions', fn ($p) => $p->where('permission_key', 'stock.view'))))
+            ->whereHas('roles', function ($roles) use ($client, $required) {
+                $roles->where('roles.client_id', $client)->where('roles.name', 'Admin')->where('roles.is_system_role', true);
+                foreach ($required as $key) {
+                    $roles->whereHas('permissions', fn ($p) => $p->where('permission_key', $key));
+                }
+            })
             ->exists();
         $settings = ClientSetting::where('client_id', $client)->first();
-        if (!$allowed || !$settings || !ClientFeatureAccess::permissionEnabled($settings, 'reports.view')
-            || ($inventory && !ClientFeatureAccess::permissionEnabled($settings, 'stock.view'))) {
-            throw new AuthorizationException();
+        foreach ($required as $key) {
+            if (!$allowed || !$settings || !ClientFeatureAccess::permissionEnabled($settings, $key)) {
+                throw new AuthorizationException();
+            }
         }
 
         return new self($client, $branch, $start, $end);
