@@ -7,7 +7,7 @@ use Illuminate\Support\Facades\DB;
 
 final class InventoryIntelligence
 {
-    public function summarize(PilotScope $scope): array
+    public function products(PilotScope $scope): iterable
     {
         $today = $scope->through;
         $branch = ['client_id' => $scope->clientId, 'branch_id' => $scope->branchId];
@@ -19,20 +19,25 @@ final class InventoryIntelligence
             ->selectRaw('SUM(CASE WHEN s.sale_date >= ? THEN i.quantity ELSE 0 END) AS q30', [$today->subDays(30)])
             ->selectRaw('SUM(CASE WHEN s.sale_date >= ? THEN i.quantity ELSE 0 END) AS q60', [$today->subDays(60)])
             ->selectRaw('SUM(i.quantity) AS q90, COUNT(DISTINCT DATE(s.sale_date)) AS selling_days');
+        return DB::table('products as p')->where('p.client_id', $scope->clientId)
+            ->where('p.branch_id', $scope->branchId)->where('p.is_active', true)
+            ->leftJoinSub($demand, 'd', 'd.product_id', '=', 'p.id')
+            ->select('p.id', 'p.name', 'd.q30', 'd.q60', 'd.q90', 'd.selling_days')->orderBy('p.id')->cursor();
+    }
+
+    public function summarize(PilotScope $scope): array
+    {
+        $today = $scope->through;
+        $branch = ['client_id' => $scope->clientId, 'branch_id' => $scope->branchId];
         $requests = DB::table('stock_requests')->where($branch)->where('created_at', '>=', $today->subDays(90))
             ->where('created_at', '<', $today)->whereIn('status', ['pending', 'ordered'])
             ->groupBy('product_id')->selectRaw('product_id, COUNT(*) AS open_count')->pluck('open_count', 'product_id');
-
         $stock = $this->stock($scope);
-        $products = DB::table('products as p')->where('p.client_id', $scope->clientId)
-            ->where('p.branch_id', $scope->branchId)->where('p.is_active', true)
-            ->leftJoinSub($demand, 'd', 'd.product_id', '=', 'p.id')
-            ->select('p.id', 'p.name', 'd.q30', 'd.q60', 'd.q90', 'd.selling_days')->orderBy('p.id');
 
         $groups = array_fill_keys(['review', 'out', 'urgent', 'low', 'covered', 'excess', 'idle', 'empty'], []);
         $signals = [];
         $known = $unknown = $count = 0;
-        foreach ($products->cursor() as $p) {
+        foreach ($this->products($scope) as $p) {
             $count++;
             $batch = $stock[$p->id] ?? [];
             $free = $batch['free'] ?? 0;
@@ -96,7 +101,7 @@ final class InventoryIntelligence
         return collect($rows)->sortBy($priority)->take(5)->values()->all();
     }
 
-    private function stock(PilotScope $scope): array
+    public function stock(PilotScope $scope, bool $details = false): array
     {
         $pending = DB::table('sale_items as i')->join('sales as s', 's.id', '=', 'i.sale_id')
             ->where('s.client_id', $scope->clientId)->where('s.branch_id', $scope->branchId)
@@ -109,6 +114,10 @@ final class InventoryIntelligence
             ->where('b.is_active', true)->where('p.is_active', true)
             ->select('b.product_id', 'b.quantity_available', 'b.purchase_price', 'b.reserved_quantity',
                 'b.expiry_date', 'p.track_expiry', 'r.held');
+        if ($details) {
+            $batches->addSelect('b.id', 'b.batch_number', 'b.supplier_id')
+                ->orderBy('b.product_id')->orderBy('b.expiry_date')->orderBy('b.id');
+        }
         $stock = [];
         foreach ($batches->cursor() as $b) {
             $id = $b->product_id;
@@ -120,12 +129,21 @@ final class InventoryIntelligence
                 $stock[$id]['review'] = true;
                 continue;
             }
-            if ($qty <= $held || ($b->expiry_date && $b->expiry_date < $scope->through->toDateString())) {
+            if ($qty <= $held) {
                 continue;
             }
             $free = $qty - $held;
-            $stock[$id]['free'] += $free;
             $cost = IntelligenceEngine::minorUnits($b->purchase_price ?? 0);
+            if ($details) {
+                $stock[$id]['lots'][] = [
+                    'id' => $b->id, 'number' => $b->batch_number, 'supplier' => $b->supplier_id,
+                    'expiry' => $b->expiry_date, 'free' => $free, 'cost' => $cost > 0 ? $cost : null,
+                ];
+            }
+            if ($b->expiry_date && $b->expiry_date < $scope->through->toDateString()) {
+                continue;
+            }
+            $stock[$id]['free'] += $free;
             if ($cost > 0) {
                 $stock[$id]['value'] += (int) round($free * $cost / 100);
             } else {

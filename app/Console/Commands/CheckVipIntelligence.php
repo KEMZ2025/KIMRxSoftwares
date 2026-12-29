@@ -14,6 +14,7 @@ class CheckVipIntelligence extends Command
     protected $signature = 'intelligence:check {--pilot : Enable the VIP check for this run only}
         {--sales : Include Stage 3A sales intelligence}
         {--inventory : Stage 3B current inventory and 30/60/90 completed days}
+        {--expiry : Stage 3C current expiry exposure and inventory risks}
         {--from= : First sale date (YYYY-MM-DD)} {--to= : Last sale date (defaults to first)}';
 
     protected $description = 'Read-only VIP Main Branch sales or inventory pilot';
@@ -25,8 +26,10 @@ class CheckVipIntelligence extends Command
             return self::SUCCESS;
         }
 
-        if ($this->option('inventory') && ($this->option('sales') || $this->option('from') !== null || $this->option('to') !== null)) {
-            $this->error('Use --pilot --inventory alone for current stock.');
+        if (($this->option('inventory') || $this->option('expiry')) &&
+            ($this->option('sales') || $this->option('from') !== null || $this->option('to') !== null
+                || ($this->option('inventory') && $this->option('expiry')))) {
+            $this->error('Use --pilot with only one current stock option: --inventory or --expiry.');
             return self::INVALID;
         }
 
@@ -39,6 +42,10 @@ class CheckVipIntelligence extends Command
             $users = User::where('email', $email)->limit(2)->get(['id', 'client_id', 'branch_id', 'is_super_admin']);
             if ($users->count() !== 1) {
                 throw new AuthorizationException();
+            }
+            if ($this->option('expiry')) {
+                $this->printExpiry($engine->expiry($users->first()));
+                return self::SUCCESS;
             }
             if ($this->option('inventory')) {
                 $this->printInventory($engine->inventory($users->first()));
@@ -70,6 +77,63 @@ class CheckVipIntelligence extends Command
         }
         $this->info('READ-ONLY CHECK PASSED: daily totals match the dashboard calculation.');
         return self::SUCCESS;
+    }
+
+    private function printExpiry(array $data): void
+    {
+        $money = static fn ($minor) => $minor === null ? 'unknown' : number_format($minor / 100, 2);
+        $clean = static fn ($text) => preg_replace('/[\p{C}<>]/u', '', (string) $text);
+        $this->info("KIM Intelligence 3C | VIP Main Branch | {$data['today']} | UGX at purchase cost");
+        $this->line("Approved sales {$data['start']} to {$data['end']} | newest 30-day blocks weighted 3:2:1.");
+        $this->line("Non-expired free stock after exclusions: known UGX ".$money($data['known_free'])
+            ." | batches missing cost: {$data['unknown_free']}");
+        $this->line('Free stock only. Earliest expiry first, full days after today through expiry. No sales assumes no demand.');
+        $this->line('Non-overlapping windows. Known values exclude missing costs. Estimates are not confirmed losses.');
+        $this->info("Through 180 days: {$data['at_risk']} batches at risk | known UGX ".$money($data['risk'])
+            ." | at-risk batches missing cost: {$data['unknown_risk']}");
+        $this->line('Up to five batches per window by known exposure. Check supplier return or exchange terms for unexpired stock.');
+        foreach ($data['groups'] as $key => $group) {
+            $label = match ($key) {
+                'expired' => 'Already expired (separate)',
+                'later' => 'Beyond 180 days (not forecast)',
+                'undated' => 'Expiry not tracked (not forecast)',
+                default => "$key days",
+            };
+            $line = "$label | batches {$group['batches']} | known UGX ".$money($group['known'])
+                ." | missing cost {$group['unknown']}";
+            if (!in_array($key, ['expired', 'later', 'undated'], true)) {
+                $line .= " | at risk {$group['at_risk']} | known risk UGX ".$money($group['risk'])
+                    ." | unknown risk cost {$group['unknown_risk']}";
+            }
+            $this->info($line);
+            foreach ($group['top'] as $row) {
+                $lot = $row['lot'];
+                $this->line("#{$row['id']} ".$clean($row['name'])." | batch #{$lot['id']} ".$clean($lot['number'])
+                    ." | expiry {$lot['expiry']} | supplier ID ".($lot['supplier'] ?? 'unknown')
+                    .' | free '.($lot['free'] / 100).($row['left'] === null
+                        ? ' | expired UGX '.$money($lot['cost'] === null ? null : $row['rank'])
+                        : ' | projected unsold '.($row['left'] / 100).' | risk UGX '.$money($row['value'])
+                            ." | selling days {$row['days_sold']}/90"));
+            }
+        }
+        foreach (['holds' => 'Review before reordering: expiry risk with over 90 days cover or no sales',
+            'long' => 'Verify quantities and pack units: over 365 days cover',
+            'review' => 'Excluded products: check reservations, quantities or missing expiry'] as $key => $label) {
+            $this->info($label.': '.count($data[$key]).' (up to five shown)');
+            foreach (array_slice($data[$key], 0, 5) as $row) {
+                $line = "#{$row['id']} ".$clean($row['name']);
+                if ($key !== 'review') {
+                    $line .= ' | free '.($row['free'] / 100).' | cover '
+                        .($row['cover'] === null ? 'no sales' : number_format($row['cover'], 1).' days');
+                    if (isset($row['exposed'])) {
+                        $line .= ' | projected unsold by expiry within 180 days '.($row['exposed'] / 100)
+                            .' | known risk UGX '.$money($row['known_risk']);
+                    }
+                }
+                $this->line($line);
+            }
+        }
+        $this->info('READ-ONLY EXPIRY COMPLETE | No stock, purchase or accounting changes.');
     }
 
     private function printInventory(array $data): void

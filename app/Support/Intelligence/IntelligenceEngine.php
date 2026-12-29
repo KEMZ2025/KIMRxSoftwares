@@ -31,6 +31,13 @@ final class IntelligenceEngine
         });
     }
 
+    public function expiry(User $actor): array
+    {
+        return $this->snapshot(fn () => (new ExpiryIntelligence())->summarize(
+            PilotScope::resolve($actor, null, null, inventory: true)
+        ));
+    }
+
     public function inventory(User $actor): array
     {
         return $this->snapshot(fn () => (new InventoryIntelligence())->summarize(

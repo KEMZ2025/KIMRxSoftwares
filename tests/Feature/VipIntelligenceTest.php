@@ -41,7 +41,82 @@ class VipIntelligenceTest extends TestCase
         $this->artisan('intelligence:check')->expectsOutputToContain('is off')->assertSuccessful();
         $this->artisan('intelligence:check --sales')->expectsOutputToContain('is off')->assertSuccessful();
         $this->artisan('intelligence:check --inventory')->expectsOutputToContain('is off')->assertSuccessful();
+        $this->artisan('intelligence:check --expiry')->expectsOutputToContain('is off')->assertSuccessful();
         $this->assertEmpty(DB::getQueryLog());
+    }
+
+    public function test_expiry_shares_demand_across_lots_without_using_reserved_or_expired_units(): void
+    {
+        $user = $this->admin();
+        $scope = $user->only('client_id', 'branch_id');
+        $pid = DB::table('products')->insertGetId($scope + ['name' => 'A', 'is_active' => true]);
+        $batch = fn ($days, $qty, $held = 0) => DB::table('product_batches')->insertGetId($scope + [
+            'product_id' => $pid, 'batch_number' => "B$days", 'expiry_date' => today()->addDays($days),
+            'quantity_available' => $qty, 'reserved_quantity' => $held, 'purchase_price' => 10,
+        ]);
+        $batch(60, 40);
+        $batch(-1, 50);
+        $batch(30, 30);
+        $first = $batch(10, 17, 2);
+        foreach (['approved' => 60, 'pending' => 2] as $status => $qty) {
+            $sale = $this->sale($user, ['sale_date' => today()->subDay(), 'status' => $status]);
+            DB::table('sale_items')->insert(['sale_id' => $sale->id, 'product_id' => $pid, 'product_batch_id' => $first,
+                'quantity' => $qty, 'unit_price' => 20, 'purchase_price' => 10, 'total_amount' => 20 * $qty]);
+        }
+        DB::enableQueryLog();
+        $result = app(IntelligenceEngine::class)->expiry($user);
+        $this->assertLessThanOrEqual(6, count(DB::getQueryLog()));
+        foreach (DB::getQueryLog() as $query) {
+            $this->assertStringStartsWith('select', strtolower($query['query']));
+        }
+        // One unit per day: 10, then 20, then 30 units sold. Never reuse those days.
+        $groups = $result['groups'];
+        $this->assertSame(50000, $groups['expired']['known']);
+        $this->assertSame(85000, $result['known_free']);
+        $this->assertSame(45000, $groups['0-30']['known']);
+        $this->assertSame([1000, 500], array_column($groups['0-30']['top'], 'left'));
+        $this->assertSame(10000, $groups['31-60']['risk']);
+        $this->assertSame(25000, $result['risk']);
+        $this->assertSame(3, $result['at_risk']);
+        $this->assertEmpty($result['holds']);
+        $this->artisan('intelligence:check --pilot --expiry')->expectsQuestion('VIP administrator email', $user->email)
+            ->expectsOutputToContain('known UGX 250.00')->expectsOutputToContain('READ-ONLY EXPIRY COMPLETE')->assertSuccessful();
+    }
+
+    public function test_expiry_windows_unknown_cost_and_excluded_products(): void
+    {
+        $user = $this->admin();
+        $other = $this->admin('OTHER');
+        $scope = $user->only('client_id', 'branch_id');
+        $pid = DB::table('products')->insertGetId($scope + ['name' => 'Idle', 'is_active' => true]);
+        foreach ([0, 30, 31, 60, 61, 90, 91, 180, 181] as $days) {
+            DB::table('product_batches')->insert($scope + [
+                'product_id' => $pid, 'batch_number' => "B$days", 'expiry_date' => today()->addDays($days),
+                'quantity_available' => 1.5, 'purchase_price' => $days === 180 ? 0 : 20,
+            ]);
+        }
+        foreach ([$other, $user] as $actor) {
+            $branch = $actor->only('client_id', 'branch_id');
+            $id = DB::table('products')->insertGetId($branch + ['name' => 'Check', 'is_active' => true, 'track_expiry' => true]);
+            DB::table('product_batches')->insert($branch + ['product_id' => $id, 'batch_number' => 'X',
+                'quantity_available' => 5, 'reserved_quantity' => 1, 'expiry_date' => today(), 'purchase_price' => 100]);
+        }
+        $result = app(IntelligenceEngine::class)->expiry($user);
+        foreach (['0-30', '31-60', '61-90', '91-180'] as $period) {
+            $this->assertSame(2, $result['groups'][$period]['at_risk']);
+        }
+        $this->assertSame(1, $result['groups']['later']['batches']);
+        $this->assertSame(21000, $result['risk']);
+        $this->assertSame(1, $result['unknown_risk']);
+        $this->assertSame(1200, $result['holds'][0]['exposed']);
+        $this->assertSame(21000, $result['holds'][0]['known_risk']);
+        $this->assertCount(1, $result['review']);
+        $this->artisan('intelligence:check --pilot --expiry --inventory')->assertExitCode(2);
+        $this->artisan('intelligence:check --pilot --expiry --to=2025-01-01')->assertExitCode(2);
+        $this->artisan('intelligence:check --pilot --expiry')->expectsQuestion('VIP administrator email', $other->email)->assertFailed();
+        ClientSetting::where('client_id', $user->client_id)->update(['inventory_enabled' => false]);
+        $this->expectException(AuthorizationException::class);
+        app(IntelligenceEngine::class)->expiry($user);
     }
 
     public function test_inventory_uses_completed_days_current_free_stock_and_separate_request_counts(): void
