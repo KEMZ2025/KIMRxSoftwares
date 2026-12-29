@@ -15,7 +15,8 @@ class CheckVipIntelligence extends Command
         {--sales : Include Stage 3A sales intelligence}
         {--inventory : Stage 3B current inventory and 30/60/90 completed days}
         {--expiry : Stage 3C current expiry exposure and inventory risks}
-        {--purchasing : Stage 3D supplier prices and purchasing review}
+        {--purchasing : Stage 3D.1 supplier prices and purchasing review}
+        {--lists : Print every budgeted and held top-up for purchasing}
         {--product= : Filter purchasing by product ID or part of a medicine name}
         {--from= : First sale date (YYYY-MM-DD)} {--to= : Last sale date (defaults to first)}';
 
@@ -31,8 +32,9 @@ class CheckVipIntelligence extends Command
         $modes = array_filter([$this->option('inventory'), $this->option('expiry'), $this->option('purchasing')]);
         $product = $this->option('product');
         if (count($modes) > 1 || ($modes && ($this->option('sales') || $this->option('from') !== null || $this->option('to') !== null))
+            || ($this->option('lists') && !$this->option('purchasing'))
             || ($product !== null && (!$this->option('purchasing') || trim($product) === ''))) {
-            $this->error('Use one pilot mode. Dates are for sales only; --product requires --purchasing.');
+            $this->error('Use one pilot mode. Dates are for sales only; --product and --lists require --purchasing.');
             return self::INVALID;
         }
 
@@ -90,13 +92,35 @@ class CheckVipIntelligence extends Command
     {
         $money = static fn ($minor) => number_format($minor / 100, 2);
         $clean = static fn ($text) => preg_replace('/[\p{C}<>]/u', '', (string) $text);
-        $this->info("KIM Intelligence 3D | VIP Main Branch | UGX | {$data['start']} to {$data['today']}");
+        $this->info("KIM Intelligence 3D.1 | VIP Main Branch | UGX | budget prices {$data['start']} to {$data['today']}");
+        $this->line("Negotiation history from {$data['history_start']}. Earlier than the budget window: reference only.");
         $this->line('Latest received invoice per active supplier, same product ID. Historical unit prices, not current quotes.');
         $this->line('Check pack size, quantity discounts, delivery, expiry and terms. Issued LPOs may already be fulfilled.');
         $this->line("Matched products: {$data['matched']} | comparable across suppliers: {$data['compared']}");
         $this->line("30-day top-ups from weighted 30/60/90-day sales: {$data['needed']} | budgeted: {$data['priced']}"
             .' | held for review: '.($data['needed'] - $data['priced']));
         $this->info('Estimated budget UGX '.$money($data['budget']).' | potential saving vs latest eligible purchases UGX '.$money($data['saving']));
+        $this->info('Supplier lists by lowest eligible cost (latest wins a tie). Verify quotes before ordering.');
+        foreach ($data['lists'] as $id => $list) {
+            $this->line("#$id ".$clean($list['supplier']).' | products '.$list['items']->count()
+                .' | budget '.$money($list['budget']).' | potential saving '.$money($list['saving']));
+            if ($this->option('lists')) {
+                foreach ($list['items'] as $row) {
+                    $offer = $row['offers'][0];
+                    $this->line("  #{$row['id']} ".$clean($row['name'])." | {$row['suggest']} ".$clean($row['unit'])
+                        .' x '.$money($offer['price']).' = '.$money($row['budget'])." | {$offer['date']} | invoice ".$clean($offer['invoice']));
+                }
+            }
+        }
+        $this->info('Held top-ups by reason (reasons may overlap)');
+        foreach ($data['reasons'] as $reason => $count) {
+            $this->line("  $reason: $count");
+        }
+        if ($this->option('lists')) {
+            foreach ($data['excluded'] as $row) {
+                $this->line("  #{$row['id']} ".$clean($row['name'])." | need {$row['suggest']} | ".implode(', ', $row['checks']));
+            }
+        }
         $labels = $data['results'] !== null ? ['results' => 'Medicine lookup (first 10; use ID to narrow)'] : [
             'savings' => 'Largest estimated top-up savings',
             'urgent' => 'Lowest cover with a price',
@@ -120,7 +144,7 @@ class CheckVipIntelligence extends Command
                 }
                 foreach ($row['offers'] as $index => $offer) {
                     $latest = $row['latest'] === $offer;
-                    if ($key !== 'results' && $index >= 2 && !$latest) {
+                    if ($key !== 'results' && $index >= 2 && !$latest && !($row['spread'] && $index === count($row['offers']) - 1)) {
                         continue;
                     }
                     $tag = count($row['offers']) === 1 ? 'Only reference' : ($offer['price'] === $row['offers'][0]['price'] ? 'Lowest recorded' : 'Compare');
@@ -131,8 +155,20 @@ class CheckVipIntelligence extends Command
                 if ($row['difference']) {
                     $this->line('  Below latest purchase by UGX '.$money($row['difference']).' per unit.');
                 }
-                if ($row['rise'] >= 10) {
-                    $this->line('  Latest supplier previously '.$money($row['prior']).sprintf(' | +%.1f%%', $row['rise']));
+                if ($row['rise'] !== null && ($row['rise'] >= 10 || $row['rise'] <= -50)) {
+                    $this->line('  '.$clean($row['latest']['name']).' | '.$clean($row['previous_date']).' invoice '
+                        .$clean($row['previous_invoice']).' | '.$money($row['prior']).' -> '.$money($row['latest']['price'])
+                        .sprintf(' (%+.1f%%)', $row['rise']));
+                }
+                if ($row['references'] && ($key === 'results' || $key === 'held' || $key === 'anomalies')) {
+                    $this->line('  365-day references by latest valid cost; mean per invoice; spread above minimum. Not quotes.');
+                    foreach ($row['references'] as $rank => $ref) {
+                        $this->line('    '.($rank + 1).'. '.$clean($ref['name'])." #{$ref['supplier']} | {$ref['age']} | {$ref['date']}"
+                            .' invoice '.$clean($ref['invoice']).' | last '.$money($ref['price'])." | {$ref['count']} invoice(s)"
+                            .' | min/mean/max '.$money($ref['min']).'/'.$money($ref['average']).'/'.$money($ref['max'])
+                            .' | '.($ref['spread'] === null ? 'single observation' : sprintf('spread %.1f%%', $ref['spread']))
+                            ." | low on {$ref['low_date']} invoice ".$clean($ref['low_invoice']));
+                    }
                 }
                 foreach ($data['sources'][$row['id']] ?? [] as $batch) {
                     $conflict = $batch->batch_supplier && $batch->invoice_supplier && $batch->batch_supplier != $batch->invoice_supplier;

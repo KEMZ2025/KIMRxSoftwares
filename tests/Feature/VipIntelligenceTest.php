@@ -120,6 +120,81 @@ class VipIntelligenceTest extends TestCase
         $this->assertSame(0, $engine->purchasing($user, 'not in catalogue')['matched']);
     }
 
+    public function test_purchasing_history_is_reference_only_and_lists_reconcile_to_the_budget(): void
+    {
+        $user = $this->admin();
+        $scope = $user->only('client_id', 'branch_id');
+        $pid = DB::table('products')->insertGetId($scope + ['name' => 'History product', 'is_active' => true]);
+        $supplier = fn ($name) => DB::table('suppliers')->insertGetId(['client_id' => $user->client_id, 'name' => $name, 'is_active' => true]);
+        $a = $supplier('Alpha');
+        $b = $supplier('Beta');
+        $c = $supplier('Historical supplier');
+        $buy = function ($vendor, $price, $days, $number = null) use ($scope, $pid) {
+            $id = DB::table('purchases')->insertGetId($scope + [
+                'supplier_id' => $vendor, 'purchase_date' => today()->subDays($days), 'invoice_number' => $number ?? "INV$days",
+                'invoice_status' => 'fully_received', 'source' => 'live', 'is_active' => true,
+            ]);
+            DB::table('purchase_items')->insert(['purchase_id' => $id, 'product_id' => $pid, 'batch_number' => 'Lot',
+                'ordered_quantity' => 10, 'received_quantity' => 10, 'quantity' => 10, 'unit_cost' => $price,
+                'total_cost' => 10 * $price, 'remaining_quantity' => 0]);
+        };
+        foreach ([1, 2, 3] as $days) {
+            $sale = $this->sale($user, ['sale_date' => today()->subDays($days)]);
+            DB::table('sale_items')->insert(['sale_id' => $sale->id, 'product_id' => $pid,
+                'quantity' => 10, 'unit_price' => 200, 'purchase_price' => 120, 'total_amount' => 2000]);
+        }
+        DB::table('stock_movements')->insert($scope + ['product_id' => $pid, 'movement_type' => 'import_opening_in']);
+        $report = fn () => app(IntelligenceEngine::class)->purchasing($user, (string) $pid);
+        $buy($c, 1, 365);
+        $buy($c, 40, 364);
+        $buy($c, 60, 180);
+        $buy($c, 5, 170, 'DUP');
+        $buy($c, 5, 160, 'dup');
+        $buy($a, 90, 90);
+        $data = $report();
+        $this->assertSame(0, $data['budget']);
+        $this->assertSame(1, $data['excluded']->count());
+        $this->assertSame(1, $data['reasons']['older prices only: request fresh quotes']);
+        $this->assertSame(1, $data['reasons']['opening import recorded: not a supplier quote']);
+        $refs = $data['results']->first()['references'];
+        $this->assertSame(['older 181-365d', 'historical 91-180d'], array_column($refs, 'age'));
+        $this->assertSame(2, $refs[0]['count']);
+        $this->assertSame(4000, $refs[0]['min']);
+        $this->assertSame(5000, $refs[0]['average']);
+        $this->assertSame('INV364', $refs[0]['low_invoice']);
+        $this->assertSame(6000, $refs[0]['max']);
+        $this->assertEquals(50, $refs[0]['spread']);
+        $this->assertNull($refs[1]['spread']);
+        $buy($a, 110, 89);
+        $buy($b, 110, 29);
+        $data = $report();
+        $this->assertSame(165000, $data['budget']);
+        $this->assertSame($data['budget'], $data['lists']->sum('budget'));
+        $this->assertSame([$b], $data['lists']->keys()->all());
+        $this->assertSame(0, $data['saving']);
+        $this->assertSame(1, $data['compared']);
+        $this->assertEmpty($data['results']->first()['checks']);
+        $second = DB::table('products')->insertGetId($scope + ['name' => 'Second item', 'is_active' => true]);
+        DB::table('purchase_items')->insert(['purchase_id' => DB::table('purchases')->where('invoice_number', 'INV89')->value('id'),
+            'product_id' => $second, 'batch_number' => 'Second', 'ordered_quantity' => 1,
+            'received_quantity' => 1, 'quantity' => 1, 'unit_cost' => 700, 'total_cost' => 700, 'remaining_quantity' => 0]);
+        $secondRow = app(IntelligenceEngine::class)->purchasing($user, 'Second')['results'];
+        $this->assertSame(70000, $secondRow->first()['references'][0]['price']);
+        $this->artisan("intelligence:check --pilot --purchasing --lists --product=$pid")
+            ->expectsQuestion('VIP administrator email', $user->email)
+            ->expectsOutputToContain('15 stock unit x 110.00 = 1,650.00')
+            ->expectsOutputToContain('min/mean/max 40.00/50.00/60.00')->assertSuccessful();
+        $buy($b, 300, 15);
+        $buy($b, 100, 1);
+        $data = $report();
+        $this->assertSame(0, $data['budget']);
+        $this->assertSame(['2x change at same supplier: verify pack units'], $data['results']->first()['checks']);
+        $this->artisan("intelligence:check --pilot --purchasing --product=$pid")
+            ->expectsQuestion('VIP administrator email', $user->email)
+            ->expectsOutputToContain('invoice INV15 | 300.00 -> 100.00 (-66.7%)')->assertSuccessful();
+        $this->artisan('intelligence:check --pilot --lists')->assertExitCode(2);
+    }
+
     public function test_purchasing_requires_authorized_vip_purchasing_and_supplier_access(): void
     {
         $user = $this->admin();
