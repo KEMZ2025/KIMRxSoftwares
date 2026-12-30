@@ -3,6 +3,7 @@
 namespace App\Support\DataImports;
 
 use App\Models\Category;
+use App\Support\VipCategories;
 use App\Models\Customer;
 use App\Models\Product;
 use App\Models\ProductBatch;
@@ -1371,6 +1372,10 @@ class DataImportService
 
     private function firstOrCreateCategory(User $user, string $name): Category
     {
+        if (VipCategories::applies($user->client_id)) {
+            return VipCategories::save($user->client_id, ['name' => $name, 'is_active' => true], reuse: true);
+        }
+
         $existing = Category::query()
             ->where('client_id', $user->client_id)
             ->whereRaw('LOWER(name) = ?', [Str::lower($name)])

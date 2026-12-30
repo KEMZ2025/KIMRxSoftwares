@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\ClientSetting;
 use App\Models\Category;
+use App\Support\VipCategories;
 use App\Models\Product;
 use App\Models\ProductBatch;
 use App\Models\Purchase;
@@ -393,10 +394,7 @@ class PurchaseController extends Controller
             ? Category::where('client_id', $user->client_id)
                 ->where('is_active', true)
                 ->findOrFail($validated['category_id'])
-            : Category::firstOrCreate(
-                ['client_id' => $user->client_id, 'name' => 'Uncategorized'],
-                ['description' => 'Added automatically for quick purchase products.', 'is_active' => true]
-            );
+            : $this->purchaseCategory($user->client_id, 'Uncategorized', 'Added automatically for quick purchase products.');
 
         $unit = !empty($validated['unit_id'])
             ? Unit::where('client_id', $user->client_id)
@@ -454,13 +452,7 @@ class PurchaseController extends Controller
             'description' => ['nullable', 'string', 'max:1000'],
         ]);
 
-        $category = Category::firstOrCreate(
-            ['client_id' => $user->client_id, 'name' => $validated['name']],
-            [
-                'description' => $validated['description'] ?? null,
-                'is_active' => true,
-            ]
-        );
+        $category = $this->purchaseCategory($user->client_id, $validated['name'], $validated['description'] ?? null);
 
         if (!$category->is_active) {
             $category->update(['is_active' => true]);
@@ -473,6 +465,16 @@ class PurchaseController extends Controller
                 'name' => $category->name,
             ],
         ], 201);
+    }
+
+    private function purchaseCategory($clientId, string $name, ?string $description): Category
+    {
+        $defaults = ['description' => $description, 'is_active' => true];
+        if (VipCategories::applies($clientId)) {
+            return VipCategories::save($clientId, ['name' => $name] + $defaults, reuse: true);
+        }
+
+        return Category::firstOrCreate(['client_id' => $clientId, 'name' => $name], $defaults);
     }
 
     public function quickStoreUnit(Request $request)

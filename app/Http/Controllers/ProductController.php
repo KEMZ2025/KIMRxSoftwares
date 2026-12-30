@@ -8,6 +8,8 @@ use App\Models\Unit;
 use App\Models\ProductBatch;
 use App\Models\SaleItem;
 use App\Support\ClientFeatureAccess;
+use App\Support\VipCategories;
+use Illuminate\Validation\Rule;
 use App\Support\Printing\CsvDownload;
 use App\Support\Printing\DocumentBranding;
 use App\Support\Printing\PdfDownload;
@@ -73,7 +75,8 @@ class ProductController extends Controller
         $clientName = $user->client?->name ?? 'No Client';
         $branchName = $user->branch?->name ?? 'No Branch';
 
-        $categories = Category::where('client_id', $user->client_id)->get();
+        $categories = Category::where('client_id', $user->client_id)
+            ->when(VipCategories::applies($user->client_id), fn ($q) => $q->where('is_active', true))->get();
         $units = Unit::where('client_id', $user->client_id)->get();
         $showDispensingPriceGuide = $this->showDispensingPriceGuide($user);
 
@@ -94,7 +97,7 @@ class ProductController extends Controller
 
         $rules = [
             'name' => 'required|string|max:255',
-            'category_id' => 'required',
+            'category_id' => $this->categoryRules($user->client_id),
             'unit_id' => 'required',
             'retail_price' => 'required|numeric',
             'expiry_alert_days' => 'nullable|integer|min:1|max:3650',
@@ -153,7 +156,8 @@ class ProductController extends Controller
         $clientName = $user->client?->name ?? 'No Client';
         $branchName = $user->branch?->name ?? 'No Branch';
 
-        $categories = Category::where('client_id', $user->client_id)->get();
+        $categories = Category::where('client_id', $user->client_id)
+            ->when(VipCategories::applies($user->client_id), fn ($q) => $q->where('is_active', true))->get();
         $units = Unit::where('client_id', $user->client_id)->get();
         $showDispensingPriceGuide = $this->showDispensingPriceGuide($user);
         $latestPurchasePrice = $this->latestPurchasePriceForProduct($product, $user);
@@ -183,7 +187,7 @@ class ProductController extends Controller
 
         $rules = [
             'name' => 'required|string|max:255',
-            'category_id' => 'required',
+            'category_id' => $this->categoryRules($user->client_id),
             'unit_id' => 'required',
             'retail_price' => 'required|numeric',
             'expiry_alert_days' => 'nullable|integer|min:1|max:3650',
@@ -242,6 +246,16 @@ class ProductController extends Controller
         $product->update($payload);
 
         return redirect()->route('products.index', $this->productListReturnQuery($request))->with('success', 'Product updated successfully');
+    }
+
+    private function categoryRules($clientId): array
+    {
+        if (!VipCategories::applies($clientId)) {
+            return ['required'];
+        }
+
+        return ['required', 'integer', Rule::exists('categories', 'id')
+            ->where('client_id', $clientId)->where('is_active', true)];
     }
 
     private function productListReturnQuery(Request $request): array
