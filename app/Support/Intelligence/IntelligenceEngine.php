@@ -31,6 +31,13 @@ final class IntelligenceEngine
         });
     }
 
+    public function finance(User $actor, ?string $from = null, ?string $through = null): array
+    {
+        return $this->snapshot(fn () => (new FinancialIntelligence())->summarize(
+            PilotScope::resolve($actor, $from, $through, finance: true), $actor
+        ));
+    }
+
     public function purchasing(User $actor, ?string $product = null): array
     {
         return $this->snapshot(fn () => (new PurchasingIntelligence())->summarize(

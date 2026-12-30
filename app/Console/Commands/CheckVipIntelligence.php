@@ -13,6 +13,7 @@ class CheckVipIntelligence extends Command
 {
     protected $signature = 'intelligence:check {--pilot : Enable the VIP check for this run only}
         {--sales : Include Stage 3A sales intelligence}
+        {--finance : Stage 3E financial and profit review}
         {--inventory : Stage 3B current inventory and 30/60/90 completed days}
         {--expiry : Stage 3C current expiry exposure and inventory risks}
         {--purchasing : Stage 3D.1 supplier prices and purchasing review}
@@ -20,7 +21,7 @@ class CheckVipIntelligence extends Command
         {--product= : Filter purchasing by product ID or part of a medicine name}
         {--from= : First sale date (YYYY-MM-DD)} {--to= : Last sale date (defaults to first)}';
 
-    protected $description = 'Read-only VIP Main Branch sales or inventory pilot';
+    protected $description = 'Read-only VIP Main Branch intelligence pilot';
 
     public function handle(IntelligenceEngine $engine): int
     {
@@ -31,6 +32,10 @@ class CheckVipIntelligence extends Command
 
         $modes = array_filter([$this->option('inventory'), $this->option('expiry'), $this->option('purchasing')]);
         $product = $this->option('product');
+        if ($this->option('finance') && ($modes || $this->option('sales') || $this->option('to') && !$this->option('from'))) {
+            $this->error('Use --pilot --finance alone or with --from and optional --to.');
+            return self::INVALID;
+        }
         if (count($modes) > 1 || ($modes && ($this->option('sales') || $this->option('from') !== null || $this->option('to') !== null))
             || ($this->option('lists') && !$this->option('purchasing'))
             || ($product !== null && (!$this->option('purchasing') || trim($product) === ''))) {
@@ -47,6 +52,9 @@ class CheckVipIntelligence extends Command
             $users = User::where('email', $email)->limit(2)->get(['id', 'client_id', 'branch_id', 'is_super_admin']);
             if ($users->count() !== 1) {
                 throw new AuthorizationException();
+            }
+            if ($this->option('finance')) {
+                return $this->printFinance($engine->finance($users->first(), $this->option('from'), $this->option('to')));
             }
             if ($this->option('purchasing')) {
                 $this->printPurchasing($engine->purchasing($users->first(), $product === null ? null : trim($product)));
@@ -85,6 +93,69 @@ class CheckVipIntelligence extends Command
             $this->printAnalysis($result['analysis'], $result['amount_minor']);
         }
         $this->info('READ-ONLY CHECK PASSED: daily totals match the dashboard calculation.');
+        return self::SUCCESS;
+    }
+
+    private function printFinance(array $report): int
+    {
+        $current = $report['current'];
+        $prior = $report['previous'];
+        $money = static fn ($minor) => number_format($minor / 100, 2);
+        $clean = static fn ($name) => preg_replace('/[\p{C}<>]/u', '', (string) $name);
+        $this->info("KIM Intelligence 3E | VIP Main Branch | UGX | {$current['from']} to {$current['to']}");
+        $this->line("Previous: {$prior['from']} to {$prior['to']} | current, previous, change in UGX");
+        $compare = function (array $labels) use ($current, $prior, $money) {
+            foreach ($labels as $key => $label) {
+                $this->line(sprintf('%-29s %16s %16s %16s', $label, $money($current[$key]), $money($prior[$key]),
+                    $money($current[$key] - $prior[$key])));
+            }
+        };
+        $this->info('01 Accounting and Reports | shared profit and loss statement');
+        $compare(['salesRevenue' => 'Sales revenue', 'costOfSales' => 'Cost of sales', 'grossProfit' => 'Gross profit',
+            'otherIncome' => 'Other income', 'inventoryGains' => '  of which inventory gains',
+            'operatingExpenses' => 'Operating expenses', 'depreciationExpense' => 'Depreciation',
+            'stockLosses' => 'Stock losses', 'donationLoss' => '  of which donations', 'expiredLoss' => '  of which expired',
+            'damagedLoss' => '  of which damaged', 'netProfit' => 'Net profit', 'beforeInventoryGains' => 'Net before inventory gains']);
+        foreach (['grossProfit' => 'Gross margin', 'netProfit' => 'Net margin'] as $key => $label) {
+            $margin = static fn ($p) => $p['salesRevenue'] > 0 ? number_format(100 * $p[$key] / $p['salesRevenue'], 2).'%' : 'n/a';
+            $this->line("$label: ".$margin($current).' | previous '.$margin($prior));
+        }
+        foreach (['current' => $current, 'previous' => $prior] as $period => $data) {
+            $this->line("$period: approved sales minus ledger ".$money($data['sales_gap'])
+                .' | invoice cost minus ledger '.$money($data['cost_gap']).' | profit formula gap '.$money($data['profit_gap']));
+        }
+        $this->info('02 Expense increases vs previous period | up to five');
+        foreach ($report['increases'] as $row) {
+            $this->line($clean($row['name']).' | '.$money($row['before']).' -> '.$money($row['amount']).' | +'.$money($row['increase']));
+        }
+        if (!$report['increases']) {
+            $this->line('No increases.');
+        }
+        $this->info('03 Sales checks | do not deduct discounts twice');
+        $compare(['discounts' => 'Invoice discounts']);
+        $this->line("Below-cost lines: {$report['below_cost']} | line sales minus ledger: ".$money($report['line_gap']));
+        if ($report['missing']) {
+            $this->warn("Missing/zero cost lines: {$report['missing']} | affected revenue ".$money($report['affected']).' (not lost profit). Review margins.');
+        }
+        foreach (['products', 'categories'] as $key) {
+            $this->line("Top $key by positive line gross profit | complete costs only");
+            foreach ($report[$key] as $row) {
+                $this->line('  '.$clean($row['name']).' | '.$money($row['amount']));
+            }
+        }
+        $this->info('04 Selected payment flows across methods | not drawer balance or full cash flow');
+        $compare(['checkout' => 'Checkout receipts', 'collections' => 'Net customer collections',
+            'insurers' => 'Net insurer receipts', 'supplier' => 'Net supplier payments',
+            'posted' => 'Active expense entries', 'flow' => 'Receipts less payments above']);
+        $this->info("05 Current open balances on {$report['today']} | not historical closing balances");
+        $this->line('Customer receivables (excl. insurance) '.$money($report['receivables']).' | invoices over 30 days old '.$money($report['aged']));
+        $this->line('Supplier payables '.$money($report['payables']).' | past recorded due date '.$money($report['overdue']));
+        if ($current['sales_gap'] || $prior['sales_gap'] || $current['cost_gap'] || $prior['cost_gap']
+            || $current['profit_gap'] || $prior['profit_gap']) {
+            $this->error('Review reconciliation differences. No records changed.');
+            return self::FAILURE;
+        }
+        $this->info('READ-ONLY FINANCE COMPLETE | Sales and profit arithmetic reconcile. No records changed.');
         return self::SUCCESS;
     }
 

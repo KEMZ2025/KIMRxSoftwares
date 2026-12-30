@@ -43,7 +43,87 @@ class VipIntelligenceTest extends TestCase
         $this->artisan('intelligence:check --inventory')->expectsOutputToContain('is off')->assertSuccessful();
         $this->artisan('intelligence:check --expiry')->expectsOutputToContain('is off')->assertSuccessful();
         $this->artisan('intelligence:check --purchasing')->expectsOutputToContain('is off')->assertSuccessful();
+        $this->artisan('intelligence:check --finance')->expectsOutputToContain('is off')->assertSuccessful();
         $this->assertEmpty(DB::getQueryLog());
+    }
+
+    public function test_finance_reconciles_the_shared_statement_and_separates_cash_and_current_balances(): void
+    {
+        $user = $this->admin();
+        $other = $this->admin('OTHER');
+        $scope = $user->only('client_id', 'branch_id');
+        $category = DB::table('categories')->insertGetId(['client_id' => $user->client_id, 'name' => 'Supplies']);
+        $pid = DB::table('products')->insertGetId($scope + ['category_id' => $category, 'name' => 'Item A']);
+        $batch = DB::table('product_batches')->insertGetId($scope + ['product_id' => $pid, 'batch_number' => 'A', 'purchase_price' => 10]);
+        $sale = $this->sale($user, ['amount_paid' => 80, 'amount_received' => 80, 'discount_amount' => 2]);
+        $this->sale($other);
+        $this->sale($user, ['status' => 'pending']);
+        $this->sale($user, ['source' => Sale::SOURCE_OPENING_BALANCE_IMPORT]);
+        $this->sale($user, ['sale_date' => '2025-10-01', 'total_amount' => 40]);
+        DB::table('sale_items')->insert(['sale_id' => $sale->id, 'product_id' => $pid, 'quantity' => 2,
+            'purchase_price' => 20, 'unit_price' => 52.52, 'total_amount' => 105.04]);
+        $payment = $scope + ['sale_id' => $sale->id, 'payment_method' => 'cash', 'payment_date' => '2025-11-02'];
+        $first = DB::table('payments')->insertGetId($payment + ['amount' => 25]);
+        DB::table('payments')->insert($payment + ['amount' => 5, 'reversal_of_payment_id' => $first, 'status' => 'reversal']);
+        foreach (['increase' => 'count_gain', 'decrease' => 'donation'] as $direction => $reason) {
+            DB::table('stock_adjustments')->insert($scope + ['product_id' => $pid, 'product_batch_id' => $batch,
+                'adjustment_date' => '2025-11-03', 'direction' => $direction, 'reason' => $reason,
+                'quantity' => 1, 'donation_unit_cost' => $reason === 'donation' ? 4 : null]);
+        }
+        foreach ([true, false] as $active) {
+            DB::table('accounting_expenses')->insert($scope + ['account_code' => '50100', 'amount' => 12,
+                'expense_date' => '2025-11-30 23:59:59', 'payment_method' => 'cash', 'description' => 'Rent', 'is_active' => $active]);
+        }
+        $supplier = DB::table('suppliers')->insertGetId(['client_id' => $user->client_id, 'name' => 'Vendor']);
+        DB::table('purchases')->insert($scope + ['supplier_id' => $supplier, 'invoice_number' => 'FIN',
+            'purchase_date' => '2025-09-02', 'due_date' => '2025-09-30', 'total_amount' => 90, 'balance_due' => 70]);
+        foreach ([25, -5] as $amount) {
+            DB::table('supplier_payments')->insert($scope + ['supplier_id' => $supplier, 'amount' => $amount,
+                'payment_method' => 'petty_cash', 'payment_date' => '2025-11-04']);
+        }
+        DB::enableQueryLog();
+        $report = app(IntelligenceEngine::class)->finance($user, '2025-11-01', '2025-11-30');
+        foreach (DB::getQueryLog() as $query) {
+            $this->assertStringStartsWith('select', strtolower($query['query']));
+        }
+        $this->assertSame('2025-10-01', $report['previous']['from']);
+        $this->assertSame(4000, $report['previous']['salesRevenue']);
+        $this->assertSame(7000, $report['overdue']);
+        $this->assertSame(1200, $report['increases'][0]['increase']);
+        $this->assertSame(6504, $report['categories'][0]['amount']);
+        $this->assertSame(6504, $report['products'][0]['amount']);
+        foreach (['salesRevenue' => 10504, 'netProfit' => 5904, 'beforeInventoryGains' => 4904, 'donationLoss' => 400,
+            'stockLosses' => 400, 'sales_gap' => 0, 'profit_gap' => 0, 'checkout' => 6000, 'collections' => 2000,
+            'supplier' => 2000, 'flow' => 4800, 'discounts' => 200] as $key => $value) {
+            $this->assertSame($value, $report['current'][$key], $key);
+        }
+        $this->artisan('intelligence:check --pilot --finance --from=2025-11-01 --to=2025-11-30')
+            ->expectsQuestion('VIP administrator email', $user->email)
+            ->expectsOutputToContain('READ-ONLY FINANCE COMPLETE')->assertSuccessful();
+    }
+
+    public function test_finance_restricts_access_and_flags_missing_costs(): void
+    {
+        $admin = $this->admin();
+        $other = $this->admin('OTHER');
+        $this->artisan('intelligence:check --pilot --finance --inventory')->assertExitCode(2);
+        $this->artisan('intelligence:check --pilot --finance --sales')->assertExitCode(2);
+        $this->artisan('intelligence:check --pilot --finance')->expectsQuestion('VIP administrator email', $other->email)->assertFailed();
+        $customer = DB::table('customers')->insertGetId(['client_id' => $admin->client_id, 'name' => 'Credit customer']);
+        $sale = $this->sale($admin, ['customer_id' => $customer, 'payment_type' => 'credit', 'balance_due' => 105.04]);
+        $pid = DB::table('products')->insertGetId($admin->only('client_id', 'branch_id') + ['name' => 'Unknown cost']);
+        DB::table('sale_items')->insert(['sale_id' => $sale->id, 'product_id' => $pid, 'quantity' => 1, 'purchase_price' => 0,
+            'unit_price' => 105.04, 'total_amount' => 105.04]);
+        $report = app(IntelligenceEngine::class)->finance($admin, '2025-11-01', '2025-11-02');
+        $this->assertSame('2025-10-30', $report['previous']['from']);
+        $this->assertSame(1, $report['missing']);
+        $this->assertSame(10504, $report['affected']);
+        $this->assertSame(10504, $report['receivables']);
+        $this->assertSame(10504, $report['aged']);
+        $this->assertEmpty($report['products']);
+        ClientSetting::where('client_id', $admin->client_id)->update(['accounts_enabled' => false]);
+        $this->expectException(AuthorizationException::class);
+        app(IntelligenceEngine::class)->finance($admin);
     }
 
     public function test_purchasing_uses_latest_received_price_per_supplier_with_branch_scoped_budget_and_trace(): void

@@ -18,7 +18,7 @@ final readonly class PilotScope
         public CarbonImmutable $through,
     ) {}
 
-    public static function resolve(User $actor, ?string $from, ?string $through, bool $inventory = false, bool $purchasing = false): self
+    public static function resolve(User $actor, ?string $from, ?string $through, bool $inventory = false, bool $purchasing = false, bool $finance = false): self
     {
         $zone = config('app.timezone');
         $today = CarbonImmutable::today($zone);
@@ -46,6 +46,10 @@ final readonly class PilotScope
 
         // Normal sign-in helpers can seed permissions/settings. A pilot must never provision access.
         $required = ['reports.view'];
+        if ($finance) {
+            array_push($required, 'accounting.view', 'accounting.profit_loss', 'accounting.expenses.view',
+                'customers.receivables', 'suppliers.payables');
+        }
         if ($inventory || $purchasing) {
             $required[] = 'stock.view';
         }
