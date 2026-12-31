@@ -71,6 +71,46 @@ class PurchasePricingGuardTest extends TestCase
         $this->assertDatabaseCount('inventory_submissions', 3);
     }
 
+    public function test_used_purchase_form_recovers_new_invoice_without_reposting_existing_purchase(): void
+    {
+        [$user, $client, $branch] = $this->createUserContext();
+        $this->actingAs($user);
+        $url = route('purchases.store');
+        $create = route('purchases.create');
+        $data = [
+            'submission_token' => (string) \Illuminate\Support\Str::uuid(),
+            'supplier_id' => $this->createSupplier($client, 'Supplier'),
+            'invoice_number' => 'FIRST', 'purchase_date' => today()->toDateString(),
+            'payment_type' => 'cash', 'amount_paid' => 50,
+            'product_id' => [$this->createProduct($client, $branch, 'Product', 10, 15, 12)],
+            'batch_number' => ['B-1'], 'expiry_date' => [today()->addYear()->toDateString()],
+            'ordered_quantity' => [5], 'received_now_quantity' => [5],
+            'unit_cost' => [10], 'retail_price' => [15], 'wholesale_price' => [12],
+        ];
+        $this->post($url, $data)->assertRedirect(route('purchases.index'));
+        $first = Purchase::sole();
+        $this->post($url, $data)->assertRedirect($create)->assertSessionHasErrors('submission_token');
+        $this->get($create)->assertOk()->assertSee("Check purchase #{$first->id}");
+
+        $data['invoice_number'] = 'WINV-12421';
+        $data['batch_number'] = ['B-2'];
+        $this->post($url, $data + ['confirm_existing_invoice' => 'old-review'])
+            ->assertRedirect($create)->assertSessionHasErrors('submission_token')
+            ->assertSessionHasInput('batch_number', ['B-2'])
+            ->assertSessionHasInput('product_id', $data['product_id']);
+        $this->assertNull(session()->getOldInput('confirm_existing_invoice'));
+        $this->assertDatabaseCount('purchases', 1);
+        $page = $this->get($create)->assertOk()->assertSee('invoice WINV-12421 was not found');
+        $this->assertSame(1, preg_match('/name="submission_token" value="([^"]+)"/', $page->getContent(), $tokens));
+        $this->assertNotSame($data['submission_token'], $tokens[1]);
+        $data['submission_token'] = $tokens[1];
+        $this->post($url, $data)->assertRedirect(route('purchases.index'));
+        $this->post($url, $data)->assertSessionHasErrors('submission_token');
+        foreach (['purchases', 'inventory_submissions', 'supplier_payments', 'stock_movements', 'product_batches'] as $table) {
+            $this->assertDatabaseCount($table, 2);
+        }
+    }
+
     public function test_purchase_store_rejects_wholesale_price_below_unit_cost(): void
     {
         [$user, $clientId, $branchId] = $this->createUserContext();

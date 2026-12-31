@@ -1236,8 +1236,38 @@ class PurchaseController extends Controller
                 ->with('success', 'Purchase recorded successfully.');
         } catch (\Throwable $e) {
             DB::rollBack();
+            if ($e instanceof ValidationException && isset($e->errors()['submission_token'])
+                && \Illuminate\Support\Str::isUuid($request->input('submission_token')) && !$request->expectsJson()) {
+                return $this->recoverPurchaseForm($request, $validated);
+            }
             throw $e;
         }
+    }
+
+    private function recoverPurchaseForm(Request $request, array $validated)
+    {
+        // A used form token identifies a submission, not necessarily the invoice now on screen.
+        $user = $request->user();
+        $invoice = trim($validated['invoice_number']);
+        $match = Purchase::query()->useWritePdo()
+            ->where('client_id', $user->client_id)->where('branch_id', $user->branch_id)
+            ->where('supplier_id', $validated['supplier_id'])
+            ->whereRaw('LOWER(TRIM(invoice_number)) = LOWER(?)', [$invoice])
+            ->latest('id')->first();
+
+        $input = $request->except(['_token', 'confirm_existing_invoice']);
+        if ($match) {
+            $message = "Nothing posted again. Check purchase #{$match->id} for invoice {$match->invoice_number} "
+                ."dated {$match->purchase_date->toDateString()} before starting a new entry.";
+        } else {
+            // Omit the consumed token so the form generates a new one. Never post automatically.
+            unset($input['submission_token']);
+            $message = "Nothing saved on this attempt. This form was used before, but invoice {$invoice} was not found for this supplier in this branch. "
+                .'Check recent purchases and the details below. If this delivery is new, press Save again.';
+        }
+
+        return redirect()->route('purchases.create')->withInput($input)
+            ->withErrors(['submission_token' => $message]);
     }
 
     public function correctItem(Purchase $purchase, PurchaseItem $item)
