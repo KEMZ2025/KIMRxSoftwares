@@ -234,6 +234,9 @@
         <div class="sidebar-header">
             <div class="brand">
             <div class="brand-copy">
+                @if ($tenantWorkspaceActive && (int) $authUser?->client_id === 4 && strcasecmp(trim((string) $displayClientName), 'VIP PHARMACY') === 0)
+                    @include('layouts.vip-2027')
+                @endif
                 <h2>{{ $displayClientName }}</h2>
                 <p>{{ $displayBranchName }}</p>
             </div>

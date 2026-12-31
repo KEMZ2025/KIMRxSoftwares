@@ -23,6 +23,35 @@ class DashboardViewTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_2027_dashboard_and_sidebar_are_exclusive_to_vip(): void
+    {
+        foreach (['One', 'Two', 'Three'] as $name) {
+            $this->createClient($name);
+        }
+        [$user, $clientId] = $this->createUserContext();
+        $this->assertSame(4, $clientId);
+        app(AccessControlBootstrapper::class)->ensureForUser($user);
+        $this->actingAs($user)->get(route('dashboard'))->assertOk()
+            ->assertDontSee('rx-wordmark')->assertDontSee('rx-metrics')->assertSee('report-table-wrap');
+
+        DB::table('clients')->where('id', $clientId)->update(['name' => 'VIP Pharmacy']);
+        $user->unsetRelation('client');
+        Sale::create([
+            'client_id' => $clientId, 'branch_id' => $user->branch_id, 'served_by' => $user->id,
+            'invoice_number' => 'RX-2027', 'receipt_number' => 'RX-RCP-2027',
+            'sale_type' => 'retail', 'status' => 'approved', 'payment_type' => 'cash',
+            'payment_method' => 'MTN', 'subtotal' => 60250075.72, 'total_amount' => 60250075.72,
+            'amount_paid' => 60250075.72, 'amount_received' => 60250075.72,
+            'sale_date' => today(), 'is_active' => true,
+        ]);
+        $response = $this->actingAs($user)->get(route('dashboard', ['period' => 'this_week']));
+        $response->assertSee('60,250,075.72')->assertSee('stroke-dasharray="100 100"', false);
+        $response->assertOk()->assertSee('rx-wordmark')->assertSee('rx-metrics')
+            ->assertSee('Previous Credit Collected')->assertSee('Fast Moving Drugs')
+            ->assertSee('data-dashboard-period="this_week"', false)->assertSee('id="trendChart"', false)
+            ->assertSee('name="date_from"', false)->assertSee('name="date_to"', false);
+    }
+
     public function test_vip_anniversary_banner_is_limited_to_october_2026_and_vip(): void
     {
         [$user, $clientId] = $this->createUserContext();
