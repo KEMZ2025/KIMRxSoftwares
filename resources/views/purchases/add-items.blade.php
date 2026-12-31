@@ -655,6 +655,10 @@
             const data = await response.json().catch(() => ({}));
 
             if (!response.ok) {
+                if (data.catalogue_review && !payload.catalogue_review &&
+                    window.confirm(data.message + '\n\nOnly continue if you checked the packaging and existing products. Save as entered?')) {
+                    return postQuickJson(url, {...payload, catalogue_review: data.catalogue_review});
+                }
                 throw data;
             }
 

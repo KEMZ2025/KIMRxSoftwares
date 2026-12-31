@@ -283,6 +283,7 @@
                 <form method="POST" action="{{ route('products.update', array_merge(['product' => $product->id], $returnQuery)) }}" id="product-edit-form">
                     @csrf
                     @method('PUT')
+                    @include('products.catalogue-review')
 
                     <div class="form-grid">
                         <div class="form-group">

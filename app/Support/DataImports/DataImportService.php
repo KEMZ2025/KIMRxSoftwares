@@ -4,6 +4,7 @@ namespace App\Support\DataImports;
 
 use App\Models\Category;
 use App\Support\VipCategories;
+use App\Support\VipCatalogue;
 use App\Models\Customer;
 use App\Models\Product;
 use App\Models\ProductBatch;
@@ -304,6 +305,8 @@ class DataImportService
 
         $preparedRows = [];
         $errorCount = 0;
+        $vipProducts = $dataset === 'products' && VipCategories::applies($user->client_id);
+        $seen = [];
         $createCount = 0;
         $updateCount = 0;
 
@@ -342,6 +345,20 @@ class DataImportService
                             'This row could not be checked. Confirm medicines are imported first, then try again.',
                         ],
                     ];
+                }
+                if ($vipProducts && !$prepared['errors']) {
+                    $keys = ['product:'.json_encode([VipCategories::key($mapped['name']),
+                        VipCategories::key($mapped['strength']), VipCatalogue::unitKey($mapped['unit_name'])])];
+                    if ($mapped['barcode'] !== '') {
+                        $keys[] = 'barcode:'.mb_strtolower($mapped['barcode']);
+                    }
+                    foreach ($keys as $key) {
+                        if (isset($seen[$key])) {
+                            $prepared['errors'][] = "Repeated product or barcode: compare row {$seen[$key]}.";
+                            break;
+                        }
+                        $seen[$key] = $rowNumber;
+                    }
                 }
                 $preparedRows[] = $prepared;
 
@@ -453,7 +470,11 @@ class DataImportService
             'batches_created' => 0,
         ];
 
-        DB::transaction(function () use ($user, $payload, &$stats): void {
+        $vipProducts = $payload['dataset'] === 'products' && VipCategories::applies($user->client_id);
+        DB::transaction(function () use ($user, $payload, &$stats, $vipProducts): void {
+            if ($vipProducts) {
+                DB::table('clients')->where('id', $user->client_id)->lockForUpdate()->firstOrFail();
+            }
             foreach ($payload['rows'] as $row) {
                 $normalized = $row['normalized'] ?? [];
 
@@ -665,6 +686,12 @@ class DataImportService
         );
 
         $existing = $this->findProductForImport($user, trim((string) $row['barcode']), $name, trim((string) $row['strength']));
+        if (VipCategories::applies($user->client_id)) {
+            $errors = array_merge($errors, VipCatalogue::warnings((string) $name, $row['strength'], (string) $unitName));
+            if ($conflict = VipCatalogue::checkImportIdentity($existing, $row)) {
+                $errors[] = $conflict;
+            }
+        }
 
         return [
             'row_number' => $rowNumber,
@@ -1061,6 +1088,12 @@ class DataImportService
             'is_active' => $row['is_active'],
         ];
 
+        if (VipCategories::applies($user->client_id)) {
+            VipCatalogue::save($payload, $product, null);
+            $stats[$product ? 'updated' : 'created']++;
+            return;
+        }
+
         if ($product) {
             $product->update($payload);
             $stats['updated']++;
@@ -1394,6 +1427,10 @@ class DataImportService
 
     private function firstOrCreateUnit(User $user, string $name): Unit
     {
+        if (VipCategories::applies($user->client_id)) {
+            return VipCatalogue::unit($user->client_id, ['name' => $name, 'is_active' => true], reuse: true);
+        }
+
         $existing = Unit::query()
             ->where('client_id', $user->client_id)
             ->whereRaw('LOWER(name) = ?', [Str::lower($name)])

@@ -9,6 +9,7 @@ use App\Models\ProductBatch;
 use App\Models\SaleItem;
 use App\Support\ClientFeatureAccess;
 use App\Support\VipCategories;
+use App\Support\VipCatalogue;
 use Illuminate\Validation\Rule;
 use App\Support\Printing\CsvDownload;
 use App\Support\Printing\DocumentBranding;
@@ -140,7 +141,11 @@ class ProductController extends Controller
             $payload['dispensing_price_guide'] = $this->normalizedDispensingPriceGuide($request);
         }
 
-        Product::create($payload);
+        if (VipCategories::applies($user->client_id)) {
+            VipCatalogue::save($payload, null, $request);
+        } else {
+            Product::create($payload);
+        }
 
         return redirect()->route('products.index')->with('success', 'Product created successfully');
     }
@@ -243,7 +248,11 @@ class ProductController extends Controller
             $payload['dispensing_price_guide'] = $this->normalizedDispensingPriceGuide($request);
         }
 
-        $product->update($payload);
+        if (VipCategories::applies($user->client_id)) {
+            VipCatalogue::save($payload, $product, $request);
+        } else {
+            $product->update($payload);
+        }
 
         return redirect()->route('products.index', $this->productListReturnQuery($request))->with('success', 'Product updated successfully');
     }

@@ -3,6 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Models\Unit;
+use App\Support\VipCategories;
+use App\Support\VipCatalogue;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 
@@ -64,12 +66,17 @@ class UnitController extends Controller
             'is_active' => ['nullable', 'boolean'],
         ]);
 
-        Unit::create([
+        $values = [
             'client_id' => $user->client_id,
             'name' => $validated['name'],
             'description' => $validated['description'] ?? null,
             'is_active' => $request->boolean('is_active', true),
-        ]);
+        ];
+        if (VipCategories::applies($user->client_id)) {
+            VipCatalogue::unit($user->client_id, $values);
+        } else {
+            Unit::create($values);
+        }
 
         return redirect()
             ->route('units.index')
@@ -109,11 +116,16 @@ class UnitController extends Controller
             'is_active' => ['nullable', 'boolean'],
         ]);
 
-        $unit->update([
+        $values = [
             'name' => $validated['name'],
             'description' => $validated['description'] ?? null,
             'is_active' => $request->boolean('is_active', true),
-        ]);
+        ];
+        if (VipCategories::applies($user->client_id)) {
+            VipCatalogue::unit($user->client_id, $values, $unit);
+        } else {
+            $unit->update($values);
+        }
 
         return redirect()
             ->route('units.index')

@@ -269,6 +269,7 @@
 
                 <form method="POST" action="{{ route('products.store') }}">
                     @csrf
+                    @include('products.catalogue-review')
 
                     <div class="form-grid">
                         <div class="form-group">

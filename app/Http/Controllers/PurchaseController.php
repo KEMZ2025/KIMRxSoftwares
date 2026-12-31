@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\ClientSetting;
 use App\Models\Category;
 use App\Support\VipCategories;
+use App\Support\VipCatalogue;
 use App\Models\Product;
 use App\Models\ProductBatch;
 use App\Models\Purchase;
@@ -386,6 +387,18 @@ class PurchaseController extends Controller
             'description' => ['nullable', 'string', 'max:1000'],
         ]);
 
+        if (VipCategories::applies($user->client_id)) {
+            return DB::transaction(function () use ($user, $request, $validated, $retailOnly) {
+                DB::table('clients')->where('id', $user->client_id)->lockForUpdate()->firstOrFail();
+                return $this->saveQuickProduct($request, $validated, $retailOnly, true);
+            });
+        }
+        return $this->saveQuickProduct($request, $validated, $retailOnly, false);
+    }
+
+    private function saveQuickProduct(Request $request, array $validated, bool $retailOnly, bool $vip)
+    {
+        $user = Auth::user();
         $purchasePrice = 0;
         $retailPrice = (float) $validated['retail_price'];
         $wholesalePrice = $retailOnly ? 0 : (float) $validated['wholesale_price'];
@@ -400,15 +413,12 @@ class PurchaseController extends Controller
             ? Unit::where('client_id', $user->client_id)
                 ->where('is_active', true)
                 ->findOrFail($validated['unit_id'])
-            : Unit::firstOrCreate(
-                ['client_id' => $user->client_id, 'name' => 'Unit'],
-                ['description' => 'Added automatically for quick purchase products.', 'is_active' => true]
-            );
+            : $this->purchaseUnit($user->client_id, 'Unit', 'Added automatically for quick purchase products.');
 
         $trackExpiry = $request->boolean('track_expiry', true);
         $expiryAlertDays = $trackExpiry ? (int) ($validated['expiry_alert_days'] ?? 90) : null;
 
-        $product = Product::create([
+        $values = [
             'client_id' => $user->client_id,
             'branch_id' => $user->branch_id,
             'category_id' => $category->id,
@@ -424,7 +434,8 @@ class PurchaseController extends Controller
             'track_expiry' => $trackExpiry,
             'expiry_alert_days' => $expiryAlertDays,
             'is_active' => true,
-        ]);
+        ];
+        $product = $vip ? VipCatalogue::save($values, null, $request) : Product::create($values);
 
         return response()->json([
             'message' => 'Product added successfully.',
@@ -486,13 +497,7 @@ class PurchaseController extends Controller
             'description' => ['nullable', 'string', 'max:1000'],
         ]);
 
-        $unit = Unit::firstOrCreate(
-            ['client_id' => $user->client_id, 'name' => $validated['name']],
-            [
-                'description' => $validated['description'] ?? null,
-                'is_active' => true,
-            ]
-        );
+        $unit = $this->purchaseUnit($user->client_id, $validated['name'], $validated['description'] ?? null);
 
         if (!$unit->is_active) {
             $unit->update(['is_active' => true]);
@@ -506,6 +511,16 @@ class PurchaseController extends Controller
             ],
         ], 201);
     }
+
+    private function purchaseUnit($clientId, string $name, ?string $description): Unit
+    {
+        $defaults = ['description' => $description, 'is_active' => true];
+        if (VipCategories::applies($clientId)) {
+            return VipCatalogue::unit($clientId, ['name' => $name] + $defaults, reuse: true);
+        }
+        return Unit::firstOrCreate(['client_id' => $clientId, 'name' => $name], $defaults);
+    }
+
     public function quickStoreSupplier(Request $request)
     {
         $user = Auth::user();
