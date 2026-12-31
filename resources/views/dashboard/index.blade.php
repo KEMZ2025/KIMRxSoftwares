@@ -688,7 +688,6 @@
 </head>
 <body>
     @php
-        $vip2027 = (int) $user->client_id === 4 && strcasecmp(trim((string) $clientName), 'VIP PHARMACY') === 0;
         $headlineMap = collect($headlineStats)->keyBy('label');
         $financeMap = collect($financeStats)->keyBy('label');
         $reportRows = [
@@ -710,9 +709,6 @@
 
     <div class="layout">
         @include('layouts.sidebar')
-        @if ($vip2027)
-            @include('dashboard.vip-2027')
-        @endif
 
         <main
             class="content"
@@ -725,11 +721,7 @@
             <section class="dashboard-topbar">
                 <div class="topbar-title">
                     <h1>Dashboard</h1>
-                    @if ($vip2027)
-                        <p>{{ $clientName }} / {{ $branchName }} &middot; {{ $rangeLabel }}</p>
-                    @else
-                        <p>Welcome to KIM Rx | {{ $rangeLabel }}</p>
-                    @endif
+                    <p>Welcome to KIM Rx | {{ $rangeLabel }}</p>
                 </div>
 
                 @stack('christmas-greeting')
@@ -833,18 +825,6 @@
                         <a href="{{ route('dashboard') }}" class="reset-link">Reset</a>
                     </div>
 
-                    @if ($vip2027)
-                        <div class="rx-metrics">
-                            @foreach ($reportRows as $row)
-                                @continue($row['label'] === 'Previous Credit Collected')
-                                <article class="panel">
-                                    <div><i aria-hidden="true"></i>{{ $row['label'] }}</div>
-                                    <strong data-countup data-target="{{ number_format((float) $row['amount'], 2, '.', '') }}" data-decimals="2">{{ number_format((float) $row['amount'], 2) }}</strong>
-                                    <small>{{ $row['note'] }}</small>
-                                </article>
-                            @endforeach
-                        </div>
-                    @else
                     <div class="report-table-wrap">
                         <table class="report-table">
                             <thead>
@@ -877,11 +857,7 @@
                             </article>
                         @endforeach
                     </div>
-                    @endif
                 </form>
-                @if ($vip2027)
-                    @include('dashboard.vip-methods')
-                @endif
             </section>
 
             <section class="middle-grid">
@@ -930,7 +906,6 @@
                         $barTotal = max((float) $totalReceived, 0.01);
                     @endphp
 
-                    @unless ($vip2027)
                     <div class="channels-panel">
                         <div class="channels-head">
                             <h4>Money Received By Method</h4>
@@ -954,7 +929,6 @@
                             @endforeach
                         </div>
                     </div>
-                    @endunless
                 </aside>
             </section>
 
