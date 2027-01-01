@@ -77,13 +77,29 @@
     .rx-metrics article:nth-child(3) i { background: #f5efff; color: #8752d6; }
     .rx-metrics article:nth-child(4) i { background: #fff2e0; color: #c15b00; --icon: url('{{ asset('vendor/lucide-dashboard/clock-3.svg') }}'); }
     .rx-metrics i::before { content: ""; width: 18px; height: 18px; background: currentColor; mask: var(--icon) center / contain no-repeat; }
-    #mainContent .chart-shell { height: auto; background: none; padding: 0; border: none; overflow-x: auto; }
-    #trendChart { min-width: 460px; }
-    #trendChart text { fill: var(--text-soft); font-size: 14px; }
+    .rx-trend-head, .rx-trend-key, .rx-trend-period { display: flex; align-items: center; }
+    .rx-trend-head { flex-wrap: wrap; gap: 10px 16px; margin-bottom: 15px; }
+    .rx-trend-head h2 { margin: 0 auto 0 0; }
+    .rx-trend-key { gap: 6px; color: var(--text-soft); font-size: 12px; }
+    .rx-trend-key i { width: 9px; height: 9px; border-radius: 50%; background: #008f86; }
+    .rx-trend-key i:last-child { margin-left: 10px; background: #ef9839; }
+    .rx-trend-period { position: relative; color: var(--text-soft); max-width: 100%; }
+    .rx-trend-period svg { position: absolute; left: 10px; pointer-events: none; }
+    .rx-trend-period select {
+        background: var(--panel-bg); color: inherit; border: 1px solid var(--rx-line);
+        font: 600 12px "Segoe UI", sans-serif; border-radius: 6px; padding: 7px 5px 7px 31px; cursor: pointer;
+    }
+    .rx-plot { position: relative; }
+    #trendChart { display: block; width: 100%; height: 236px; overflow: visible; touch-action: pan-y; }
+    #trendChart text { fill: var(--text-soft); font-size: 11px; }
     #trendChart line { stroke: var(--rx-line); stroke-dasharray: 4 4; }
-    #trendChart path:last-of-type { stroke: #00897e; }
-    #trendChart path:nth-of-type(2) { fill: rgba(0,137,126,.09); }
-    #trendChart circle:first-child { fill: #00897e; }
+    #trendChart .rx-guide { stroke: var(--text-soft); }
+    .rx-plot output {
+        position: absolute; top: 0; padding: 10px 12px; pointer-events: none; white-space: pre-line;
+        background: var(--panel-bg); color: var(--text-main); font-size: 13px; line-height: 1.65;
+        border-radius: 6px; border: 1px solid var(--rx-line); box-shadow: 0 4px 14px #10294222;
+    }
+    .rx-plot output[hidden] { display: none; }
     .rx-methods { display: flex; flex-direction: column; }
     .rx-breakdown { flex: 1; display: flex; align-items: center; flex-wrap: wrap; gap: 16px; padding: 16px 0; }
     .rx-total { width: 154px; margin: auto; position: relative; }

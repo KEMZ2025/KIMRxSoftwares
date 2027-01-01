@@ -33,7 +33,8 @@ class DashboardViewTest extends TestCase
         $this->assertSame(4, $clientId);
         app(AccessControlBootstrapper::class)->ensureForUser($user);
         $this->actingAs($user)->get(route('dashboard'))->assertOk()
-            ->assertDontSee('rx-wordmark')->assertDontSee('rx-metrics')->assertSee('report-table-wrap');
+            ->assertDontSee('rx-wordmark')->assertDontSee('rx-metrics')->assertSee('report-table-wrap')
+            ->assertDontSee('rxTrendPeriod')->assertSee('Sales vs Purchases Trend');
 
         DB::table('clients')->where('id', $clientId)->update(['name' => 'VIP Pharmacy']);
         $user->unsetRelation('client');
@@ -60,9 +61,14 @@ class DashboardViewTest extends TestCase
         $this->assertSame(1, substr_count($response->getContent(), 'vip-sidebar-logo.jpg'));
         $response->assertSee('Expiry Warning')->assertSee('Soon Expiring Tabs');
         $response->assertOk()->assertDontSee('rx-wordmark')->assertSee('rx-metrics')
+            ->assertSee('id="rxTrendPeriod"', false)->assertSee('Last 7 days')->assertSee('Last 30 days')
             ->assertSee('Previous Credit Collected')->assertSee('Fast Moving Drugs')
             ->assertSee('data-dashboard-period="this_week"', false)->assertSee('id="trendChart"', false)
             ->assertSee('name="date_from"', false)->assertSee('name="date_to"', false);
+        $this->get(route('dashboard'))->assertOk()
+            ->assertSee('date_from=2026-12-29')->assertSee('date_to=2027-01-04')
+            ->assertViewHas('trendChart', fn ($chart) => count($chart['labels']) === 7
+                && $chart['sales'][6] === 60250075.72 && $chart['purchases'][6] == 0);
     }
 
     public function test_vip_anniversary_banner_is_limited_to_october_2026_and_vip(): void

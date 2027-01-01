@@ -886,6 +886,9 @@
 
             <section class="middle-grid">
                 <article class="panel">
+                    @if ($vip2027)
+                        @include('dashboard.vip-trend')
+                    @else
                     <div class="panel-head">
                         <div>
                             <div class="panel-kicker">Performance Graph</div>
@@ -899,6 +902,7 @@
                     <div class="chart-shell">
                         <svg id="trendChart" viewBox="0 0 760 320" aria-label="Sales and purchases trend chart"></svg>
                     </div>
+                    @endif
                 </article>
 
                 <aside class="insight-panel panel">
@@ -1129,6 +1133,7 @@
                 requestAnimationFrame(tick);
             });
 
+            @unless ($vip2027)
             const chartData = @json($trendChart);
             const svg = document.getElementById('trendChart');
 
@@ -1230,6 +1235,7 @@
             `;
 
             svg.innerHTML = markup;
+            @endunless
         })();
     </script>
 </body>
