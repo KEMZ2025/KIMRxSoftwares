@@ -1,10 +1,3 @@
-<div class="rx-wordmark">
-    <svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true">
-        <path fill="#00a795" d="M11 1h10v10h10v10H21v10H11V21H1V11h10z"/>
-        <path stroke="white" stroke-width="2" fill="none" d="M1 16h9l3-6 5 12 3-6h10"/>
-    </svg>
-    KIM <b>Rx</b> <small>2027</small>
-</div>
 <div class="rx-pharmacy">
     <img src="{{ asset('images/vip-sidebar-logo.jpg') }}" alt="" width="42" height="42">
     <div>
@@ -21,8 +14,7 @@
         --nav-icon: #006b61;
         --nav-hover: #d9f3ec;
         --nav-edge: #cedee3;
-        --nav-head: #fff;
-        background: linear-gradient(var(--nav-head) 64px, var(--nav-bg) 64px) !important;
+        background: var(--nav-bg) !important;
         color: var(--nav-ink);
         border-right: 1px solid var(--nav-edge);
         box-shadow: none;
@@ -35,22 +27,24 @@
         --nav-icon: #6de4d3;
         --nav-hover: #244561;
         --nav-edge: #345069;
-        --nav-head: #10263e;
     }
-    #sidebar .sidebar-header { gap: 4px; align-items: start; margin-bottom: 13px; }
-    #sidebar .sidebar-toggle-inline { margin-top: 4px; }
-    #sidebar .rx-wordmark {
-        display: flex; align-items: center; gap: 5px; color: var(--nav-ink);
-        font-size: 21px; font-weight: 700; padding: 22px 16px 12px;
-        margin: -18px -16px 12px; border-bottom: 1px solid var(--nav-edge);
+    #sidebar .sidebar-header {
+        gap: 4px; align-items: center; padding: 8px 0 16px; margin-bottom: 10px;
+        border-bottom: 1px solid var(--nav-edge);
     }
-    #sidebar.collapsed:not(.mobile-open) { background: var(--nav-bg) !important; }
+    #sidebar .sidebar-identity {
+        position: static; flex: none; margin: 12px 0 0 !important;
+        border-color: var(--nav-edge); padding: 12px 10px;
+    }
+    #sidebar .sidebar-identity-copy { gap: 4px; }
+    #sidebar .sidebar-identity-copy strong {
+        font-size: 15px; white-space: normal; overflow-wrap: anywhere;
+    }
+    #sidebar .sidebar-identity-copy :is(small, span) { font-size: 12px; }
+    #sidebar.collapsed:not(.mobile-open) .menu { padding-top: 0; }
+    #sidebar.collapsed:not(.mobile-open) .sidebar-identity { align-self: center; padding: 5px 4px; }
+    #sidebar.mobile-open .sidebar-identity { flex-direction: row; gap: 10px; }
     html[data-theme="light"] #sidebar .menu-link:not(.active-link) .menu-short img { filter: none !important; }
-    #sidebar .rx-wordmark b { color: var(--nav-icon); }
-    #sidebar .rx-wordmark small {
-        font-size: 10px; color: var(--nav-muted); border: 1px solid var(--nav-edge);
-        padding: 2px 4px; border-radius: 4px;
-    }
     #sidebar .rx-pharmacy { display: flex; align-items: center; gap: 9px; }
     #sidebar .rx-pharmacy img { border-radius: 6px; object-fit: contain; background: white; }
     #sidebar .rx-pharmacy > div { min-width: 0; }

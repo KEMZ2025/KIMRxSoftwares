@@ -264,7 +264,7 @@
                 <small>Faith in Every Prescription</small>
             </span>
         </div>
-    @elseif ($authUser)
+    @elseif ($authUser && !$vipSidebar)
         @include('layouts.sidebar-identity')
     @endif
 
@@ -766,7 +766,7 @@
             </button>
         </form>
     </nav>
-    @if ($isElohimWorkspace && $authUser)
+    @if (($isElohimWorkspace || $vipSidebar) && $authUser)
         @include('layouts.sidebar-identity')
     @endif
     @if (!$vipSidebar && $tenantWorkspaceActive && str_contains(mb_strtolower((string) $displayClientName), 'vip pharmacy'))

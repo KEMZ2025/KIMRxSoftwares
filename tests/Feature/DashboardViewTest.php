@@ -55,10 +55,11 @@ class DashboardViewTest extends TestCase
         ]);
         $response = $this->actingAs($user)->get(route('dashboard', ['period' => 'this_week']));
         $response->assertSee('60,250,075.72')->assertSee('stroke-dasharray="100 100"', false)
-            ->assertSeeInOrder(['rx-wordmark', 'vip-sidebar-logo.jpg', 'More than just Medicines', 'Signed in as']);
+            ->assertSeeInOrder(['vip-sidebar-logo.jpg', 'More than just Medicines', '</nav>', 'data-session-identity', 'Signed in as'], false);
+        $this->assertSame(1, substr_count($response->getContent(), 'aria-label="Signed in as '));
         $this->assertSame(1, substr_count($response->getContent(), 'vip-sidebar-logo.jpg'));
         $response->assertSee('Expiry Warning')->assertSee('Soon Expiring Tabs');
-        $response->assertOk()->assertSee('rx-wordmark')->assertSee('rx-metrics')
+        $response->assertOk()->assertDontSee('rx-wordmark')->assertSee('rx-metrics')
             ->assertSee('Previous Credit Collected')->assertSee('Fast Moving Drugs')
             ->assertSee('data-dashboard-period="this_week"', false)->assertSee('id="trendChart"', false)
             ->assertSee('name="date_from"', false)->assertSee('name="date_to"', false);
