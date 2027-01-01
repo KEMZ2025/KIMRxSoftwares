@@ -230,12 +230,17 @@
 
 @include('layouts.login-welcome')
 
+@php($vipSidebar = $tenantWorkspaceActive && (int) $authUser?->client_id === 4 && strcasecmp(trim((string) $displayClientName), 'VIP PHARMACY') === 0)
 <aside class="sidebar" id="sidebar">
         <div class="sidebar-header">
             <div class="brand">
             <div class="brand-copy">
+                @if ($vipSidebar)
+                    @include('layouts.vip-2027')
+                @else
                 <h2>{{ $displayClientName }}</h2>
                 <p>{{ $displayBranchName }}</p>
+                @endif
             </div>
             </div>
 
@@ -764,7 +769,7 @@
     @if ($isElohimWorkspace && $authUser)
         @include('layouts.sidebar-identity')
     @endif
-    @if ($tenantWorkspaceActive && str_contains(mb_strtolower((string) $displayClientName), 'vip pharmacy'))
+    @if (!$vipSidebar && $tenantWorkspaceActive && str_contains(mb_strtolower((string) $displayClientName), 'vip pharmacy'))
         <div class="sidebar-brand-footer" aria-label="VIP Pharmacy">
             <img src="{{ asset('images/vip-sidebar-logo.jpg') }}" alt="" width="44" height="44">
             <span class="sidebar-brand-footer-copy">
