@@ -732,7 +732,6 @@
                     @endif
                 </div>
 
-                @stack('christmas-greeting')
                 <div class="topbar-actions">
                     <span class="meta-pill" id="liveDateStamp">{{ now(config('app.timezone', 'Africa/Nairobi'))->format('D, d M Y H:i') }}</span>
                     <span class="meta-pill">User: {{ $user->name }}</span>

@@ -337,7 +337,6 @@
                     <p>{{ $branchName }} | {{ $todayLabel }}</p>
                 </div>
 
-                @stack('christmas-greeting')
                 <div class="desk-actions">
                     <span class="signed-in-chip">Signed in as <strong>{{ $user->name }}</strong></span>
                     @if ($user->hasPermission('sales.view'))

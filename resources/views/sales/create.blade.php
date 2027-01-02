@@ -639,7 +639,6 @@
         <div class="topbar">
             <h3>{{ $pageTitle ?? 'New Sale' }}</h3>
             <p>{{ $pageDescription ?? 'Create retail or wholesale sale' }}</p>
-            @stack('christmas-greeting')
         </div>
 
         <div class="panel">

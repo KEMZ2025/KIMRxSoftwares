@@ -159,7 +159,6 @@
             <div class="topbar">
                 <h3>Welcome, {{ $user->name }}</h3>
                 <p>Client: {{ $clientName }} | Branch: {{ $branchName }}</p>
-                @stack('christmas-greeting')
             </div>
 
             <div class="panel">

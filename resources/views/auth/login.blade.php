@@ -418,7 +418,6 @@
 
 </div>
                 </form>
-                @include('layouts.christmas', ['onLogin' => true])
             </div>
         </div>
     </div>
