@@ -63,6 +63,7 @@ class DashboardViewTest extends TestCase
         $response->assertSee('Expiry Warning')->assertSee('Soon Expiring Tabs');
         $response->assertOk()->assertDontSee('rx-wordmark')->assertSee('rx-metrics')
             ->assertSee('--vip-button-green: #00914C')
+            ->assertSee('--vip-button-hover: #C530EA')->assertSee('--vip-button-pressed: #9820B8')
             ->assertSee('id="rxTrendPeriod"', false)->assertSee('Last 7 days')->assertSee('Last 30 days')
             ->assertSee('Previous Credit Collected')->assertSee('Fast Moving Drugs')
             ->assertSee('data-dashboard-period="this_week"', false)->assertSee('id="trendChart"', false)

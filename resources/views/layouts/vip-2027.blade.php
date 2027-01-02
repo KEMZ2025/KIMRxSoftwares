@@ -7,8 +7,14 @@
     </div>
 </div>
 <style>
-    :root { --vip-button-green: #00914C; }
+    :root {
+        --vip-button-green: #00914C;
+        --vip-button-hover: #C530EA;
+        --vip-button-pressed: #9820B8;
+    }
     /* Several screens reuse the same button classes for different actions. */
+    #sidebar .menu :is(.menu-link, .dropdown-summary, .dropdown-links a):not(:disabled):not([aria-disabled="true"]),
+    #mainContent[data-dashboard-period] .apply-btn:not(:disabled):not([aria-disabled="true"]),
     body :is(
         .btn-add, .btn-pay, .btn-approve, .btn-adjust, .quick-customer-save,
         @unless (request()->routeIs('customers.payments.reverse.*'))
@@ -28,15 +34,26 @@
         @endif
         .btn[style*="background:#1f7a4f"]
     ):not(:disabled):not([aria-disabled="true"]) {
-        background: var(--vip-button-green) !important;
-        color: white;
+        &:not(:where(#sidebar *)) {
+            background: var(--vip-button-green) !important;
+            color: white;
+        }
+        @media (prefers-reduced-motion: no-preference) {
+            transition: background-color .2s ease, color .2s ease;
+        }
+        &:is(:hover, :focus-visible, :active) {
+            background: var(--vip-button-hover) !important;
+            color: white !important;
+            opacity: 1 !important;
+            filter: none !important;
+        }
+        &:active { background: var(--vip-button-pressed) !important; }
     }
     #sidebar {
         --nav-bg: #effaf7;
         --nav-ink: #18334b;
         --nav-muted: #50677c;
         --nav-icon: #006b61;
-        --nav-hover: #d9f3ec;
         --nav-edge: #cedee3;
         background: var(--nav-bg) !important;
         color: var(--nav-ink);
@@ -49,7 +66,6 @@
         --nav-ink: #edf6ff;
         --nav-muted: #b6cde0;
         --nav-icon: #6de4d3;
-        --nav-hover: #244561;
         --nav-edge: #345069;
     }
     #sidebar .sidebar-header {
@@ -84,9 +100,10 @@
     #sidebar:not(.collapsed) :is(.menu-link,.dropdown-summary) { padding: 6px 10px; min-height: 40px; }
     #sidebar .menu-short { background: transparent; color: var(--nav-icon); }
     #sidebar .dropdown-links a { background: transparent; color: var(--nav-ink); }
-    #sidebar :is(.menu-link,.dropdown-summary,.dropdown-links a):hover {
-        background: var(--nav-hover) !important; color: var(--nav-ink) !important;
+    #sidebar .menu :is(.menu-link,.dropdown-summary):is(:hover,:active,:focus-visible) :is(.menu-short,.menu-label,.arrow) {
+        color: white !important;
     }
+    #sidebar .menu .menu-link:is(:hover,:active,:focus-visible) .menu-short img { filter: invert(1) !important; }
     #sidebar .menu .active-link, #sidebar .menu .dropdown-links .active-sublink {
         background: var(--vip-button-green) !important; color: white !important;
         border-color: transparent !important; box-shadow: none;
