@@ -34,7 +34,8 @@ class DashboardViewTest extends TestCase
         app(AccessControlBootstrapper::class)->ensureForUser($user);
         $this->actingAs($user)->get(route('dashboard'))->assertOk()
             ->assertDontSee('rx-wordmark')->assertDontSee('rx-metrics')->assertSee('report-table-wrap')
-            ->assertDontSee('rxTrendPeriod')->assertSee('Sales vs Purchases Trend');
+            ->assertDontSee('rxTrendPeriod')->assertSee('Sales vs Purchases Trend')
+            ->assertDontSee('--vip-button-green');
 
         DB::table('clients')->where('id', $clientId)->update(['name' => 'VIP Pharmacy']);
         $user->unsetRelation('client');
@@ -61,6 +62,7 @@ class DashboardViewTest extends TestCase
         $this->assertSame(1, substr_count($response->getContent(), 'vip-sidebar-logo.jpg'));
         $response->assertSee('Expiry Warning')->assertSee('Soon Expiring Tabs');
         $response->assertOk()->assertDontSee('rx-wordmark')->assertSee('rx-metrics')
+            ->assertSee('--vip-button-green: #00914C')
             ->assertSee('id="rxTrendPeriod"', false)->assertSee('Last 7 days')->assertSee('Last 30 days')
             ->assertSee('Previous Credit Collected')->assertSee('Fast Moving Drugs')
             ->assertSee('data-dashboard-period="this_week"', false)->assertSee('id="trendChart"', false)

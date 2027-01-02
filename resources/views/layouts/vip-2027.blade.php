@@ -7,6 +7,30 @@
     </div>
 </div>
 <style>
+    :root { --vip-button-green: #00914C; }
+    /* Several screens reuse the same button classes for different actions. */
+    body :is(
+        .btn-add, .btn-pay, .btn-approve, .btn-adjust, .quick-customer-save,
+        @unless (request()->routeIs('customers.payments.reverse.*'))
+            .btn-save,
+        @endunless
+        @if (request()->routeIs('admin.*'))
+            .btn-primary,
+        @endif
+        @if (request()->routeIs('purchases.index'))
+            .btn-filter,
+        @endif
+        @if (request()->routeIs('sales.proforma'))
+            .btn-secondary,
+        @endif
+        @if (request()->routeIs('products.create', 'products.edit', 'units.*', 'categories.*', 'account.password.edit', 'purchases.show'))
+            [class="btn"]:not([style]),
+        @endif
+        .btn[style*="background:#1f7a4f"]
+    ):not(:disabled):not([aria-disabled="true"]) {
+        background: var(--vip-button-green) !important;
+        color: white;
+    }
     #sidebar {
         --nav-bg: #effaf7;
         --nav-ink: #18334b;
@@ -64,7 +88,7 @@
         background: var(--nav-hover) !important; color: var(--nav-ink) !important;
     }
     #sidebar .menu .active-link, #sidebar .menu .dropdown-links .active-sublink {
-        background: #006b61 !important; color: white !important;
+        background: var(--vip-button-green) !important; color: white !important;
         border-color: transparent !important; box-shadow: none;
     }
     #sidebar .menu .active-link :is(.menu-label,.menu-short,.arrow) { color: white; background: transparent; }

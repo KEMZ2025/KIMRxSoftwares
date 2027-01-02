@@ -63,7 +63,7 @@
     #mainContent .preset-btn:is(.active,:hover), #mainContent .reset-link:hover {
         color: var(--rx-accent); background: var(--rx-pale); border-color: var(--rx-accent);
     }
-    #mainContent .apply-btn { background: #007d78; color: white; }
+    #mainContent .apply-btn { background: var(--vip-button-green); color: white; }
     .rx-metrics { flex: 1 0 100%; min-width: 0; display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 14px; }
     .rx-metrics article > div { display: flex; gap: 9px; align-items: center; font-size: 14px; }
     .rx-metrics strong { display: block; font-size: 23px; margin: 10px 0 3px; overflow-wrap: anywhere; }
